@@ -106,7 +106,7 @@ dialog .df{padding:10px 14px;display:flex;gap:8px;border-top:1px solid var(--lin
 </head>
 <body>
 <header><div style="font-size:19px">🛡️</div>
-<h1>Ficha de Campo SST<div class="st" id="hsub">Avaliação de riscos</div></h1>
+<h1>Ficha de Campo SST <span id="hver" style="font-size:11px;font-weight:600;opacity:.8;border:1px solid rgba(255,255,255,.5);border-radius:6px;padding:1px 5px;vertical-align:middle"></span><div class="st" id="hsub">Avaliação de riscos</div></h1>
 <button class="pill" id="btemp" onclick="trocarEmpresa()" style="border:none;cursor:pointer">Empresas</button>
 <span class="pill" id="netpill">—</span></header>
 <div class="setorsel" id="setorsel" style="display:none"></div>
@@ -377,7 +377,7 @@ function carregarEmpresa(id){
   let onde=null; try{onde=JSON.parse(localStorage.getItem(APPKEY+"_onde")||"null");}catch(e){}
   const fx=(onde&&onde.emp===id)?fichas.find(x=>x.id===onde.ficha):null;
   atual=fichas.length?JSON.parse(JSON.stringify(fx||fichas[0])):null;
-  aba=atual?((fx&&onde.aba&&onde.aba!=="inicio"&&onde.aba!=="quinovo")?onde.aba:"ident"):"inicio";
+  aba=atual?((fx&&onde.aba&&onde.aba!=="inicio"&&onde.aba!=="quinovo")?onde.aba:"setor"):"inicio";
 }
 /* EPI gravado como texto livre nas versões anteriores vira {nome, ca}.
    "Protetor auricular — CA 12345" -> {nome:"Protetor auricular", ca:"12345"}  */
@@ -434,7 +434,7 @@ function renderSetorSel(){
   el.innerHTML='<select onchange="trocarFicha(this.value)">'+fichas.map(f=>
     '<option value="'+f.id+'" '+(atual&&f.id===atual.id?'selected':'')+'>'+esc(f.ident.setor||f.ident.posto||f.ident.empresa||'(sem nome)')+'</option>').join('')+'</select>';
 }
-function trocarFicha(id){salvar(false);const f=fichas.find(x=>x.id===id);if(f){atual=JSON.parse(JSON.stringify(f));aba="ident";renderTabs();render();window.scrollTo(0,0);}}
+function trocarFicha(id){salvar(false);const f=fichas.find(x=>x.id===id);if(f){atual=JSON.parse(JSON.stringify(f));aba="setor";renderTabs();render();window.scrollTo(0,0);}}
 
 function renderTabs(){
   const t=document.getElementById("tabs");
@@ -442,6 +442,10 @@ function renderTabs(){
   t.style.display="flex";
   const top=document.getElementById("setorsel").style.display==="none"?"48px":"96px";
   t.style.top=top;
+  /* Tela do setor: sem barra de abas. Nas demais telas, um botão grande de volta e o nome da tela. */
+  if(aba==="setor"){t.innerHTML="";t.style.display="none";return;}
+  if(!MODO_ABAS){const nm=(ABAS.find(a=>a[0]===aba)||["",aba==="quinovo"?"Cadastrar produto":""])[1];
+   t.innerHTML='<button class="on" onclick="go(\'setor\')">← Setor</button><span style="align-self:center;font-weight:600;padding:0 8px;white-space:nowrap">'+esc(nm)+'</span>';return;}
   t.innerHTML=ABAS.filter(a=>a[0]!=="quinovo").filter(a=>a[0]!=="aft"||(atual&&atual.aft&&atual.aft.length)).map(a=>{
     let n="";
     if(a[0]==="riscos")n=atual.riscos.filter(r=>r.acao!=="eliminar").length;
@@ -452,6 +456,72 @@ function renderTabs(){
   }).join("");
 }
 function go(a){salvar(false);aba=a;renderTabs();render();window.scrollTo(0,0);}
+
+/* ==================== TELA DO SETOR ====================
+   Ponto de partida de cada setor, no lugar da barra de 26 abas. Primeiro a visão
+   geral (o que existe ali), depois os blocos de coleta com o que já foi feito e o
+   que falta. O que é de escritório fica recolhido no fim.                        */
+let MODO_ABAS=false;
+const GERAL=[["ruido","Ruído"],["calor","Calor"],["vibr","Vibração"],["ilum","Iluminação"],["frio","Frio"],["umid","Umidade"],
+ ["qui","Químico"],["bio","Biológico"],["acid","Acidente / elétrica"],["aep","AEP (ergonomia)"]];
+function geral(){if(!atual.geral)atual.geral={itens:{},nota:""};if(!atual.geral.itens)atual.geral.itens={};return atual.geral;}
+function tgGeral(k){const g=geral();g.itens[k]=!g.itens[k];salvar(false);render();}
+function contaSetor(){
+ const f=atual,fi=f.fisicos||{};
+ const nfis=k=>(fi[k]||[]).length;
+ const ergoResp=(f.ergo||[]).filter(x=>x&&x.s).length;
+ const acidResp=(f.acidente||[]).filter(x=>x&&x.s).length;
+ return {ruido:nfis("ruido"),calor:nfis("calor"),vibr:nfis("vibr"),ilum:(f.ilum||[]).length,frio:nfis("frio"),umid:nfis("umid"),
+  qui:(f.quimicos||[]).length+(f.quimicosUso||[]).length,bio:(f.biologicos||[]).length,acid:acidResp,aep:ergoResp,
+  fotos:(f.fotos||[]).length,riscos:(f.riscos||[]).filter(r=>r._tipo==="existente").length,
+  novos:(f.riscos||[]).filter(r=>r._tipo==="novo").length,oitiva:(f.oitiva||[]).length};
+}
+function viewSetor(){
+ const g=geral(),c=contaSetor();
+ const falta=GERAL.filter(x=>g.itens[x[0]]&&!c[x[0]]).map(x=>x[1]);
+ let h=avisoSubsetor()+'<div class="card"><h2>'+esc(atual.ident.setor||"Setor")+'</h2>'+
+  '<p class="hint">Marque o que existe neste setor. Vira a lista do que falta avaliar aqui.</p>'+
+  '<div style="display:flex;flex-wrap:wrap;gap:8px">'+
+  GERAL.map(x=>{const on=!!g.itens[x[0]],n=c[x[0]];
+   return '<button class="btn '+(on?"primary":"ghost")+'" style="min-height:48px;flex:1 1 45%" onclick="tgGeral(\''+x[0]+'\')">'+
+    (on?"✓ ":"")+esc(x[1])+(n?(' <span class="pill">'+n+'</span>'):'')+'</button>';}).join("")+'</div>'+
+  (falta.length?('<p style="margin:10px 0 0;color:var(--laranja);font-weight:600">Falta avaliar: '+esc(falta.join(", "))+'</p>')
+   :(Object.keys(g.itens).some(k=>g.itens[k])?'<p style="margin:10px 0 0;color:var(--verde);font-weight:600">Tudo o que foi marcado já tem registro.</p>':''))+
+  '<label style="margin-top:10px">Visão geral do setor (observações)</label>'+
+  '<textarea oninput="geral().nota=this.value" placeholder="O que você viu ao entrar: atividades, equipamentos, condições">'+esc(g.nota||"")+'</textarea></div>';
+ const bt=(a,rot,n,sub)=>'<button class="btn ghost" style="display:block;min-height:64px;flex:1 1 45%;text-align:left;padding:10px 12px" onclick="go(\''+a+'\')">'+
+   '<span style="display:block;font-size:15px;font-weight:700">'+rot+(n?(' <span class="pill">'+n+'</span>'):'')+'</span>'+
+   (sub?('<span class="muted" style="display:block;font-size:12px;font-weight:400">'+sub+'</span>'):'')+'</button>';
+ h+='<div class="card"><h2>Coletar</h2><div style="display:flex;flex-wrap:wrap;gap:8px">'+
+  bt("fisicos","Medições",c.ruido+c.calor+c.vibr+c.ilum+c.frio+c.umid,"ruído, calor, vibração, luz")+
+  bt("ergo","AEP",c.aep,"ergonomia, com assinatura")+
+  bt("fotos","Fotos",c.fotos,"evidências do setor")+
+  bt("amb","Ambiente","","dimensões, piso, máquinas")+
+  bt("acidente","Acidente",c.acid,"elétrica, máquinas, layout")+
+  bt("quiuso","Químicos",c.qui,"produtos em uso")+
+  bt("biosit","Biológicos",c.bio,"por situação")+
+  bt("achados","Achados","","o que tratar na hora")+
+  bt("oitiva","Ouvir trabalhador",c.oitiva,"relato e percepção de risco")+
+  bt("ident","Identificação","","setor, cargos, jornada")+
+  '</div></div>';
+ h+='<div class="card"><h2>Já no SGG</h2>'+
+  '<p class="hint">Só para consulta. O que você não reavaliar continua valendo como está no sistema.</p>';
+ const ex=(atual.riscos||[]).filter(r=>r._tipo==="existente");
+ if(!ex.length)h+='<p class="muted">Nenhum risco veio do SGG para este setor.</p>';
+ ex.forEach(r=>{const nv=nivelRisco(r)||"";
+  h+='<div class="listed"><span><b>'+esc(r.risco||r.orig)+'</b>'+((r.fontes||[]).length?('<br><span class="muted">'+esc(r.fontes.join("; ").slice(0,90))+'</span>'):'')+'</span>'+
+   '<span class="muted">'+esc(r.acao==="alterar"?"alterado":(r.acao==="eliminar"?"a eliminar":(nv||"mantido")))+'</span></div>';});
+ h+='<button class="btn ghost" style="width:100%;margin-top:8px" onclick="go(\'riscos\')">Abrir riscos'+(c.novos?(' ('+c.novos+' novo(s))'):'')+' / incluir risco novo</button></div>';
+ const esc2=[["cond","Altura e confinado"],["nr24","NR-24 (empresa)"],["pae","PAE (unidade)"],["quimicos","Químicos (avaliação)"],["qui","Triagem química"],["biologicos","Biológicos (avaliação)"],
+  ["aet","Gatilhos AET"],["conf","Conferência"],["plano","Plano de ação"],["orient","Orientação técnica"],["ca","Tabela de CA"],["a14","Anexo 14"],["resumo","Resumo"],["parecer","Parecer"]];
+ if(atual.aft&&atual.aft.length)esc2.unshift(["aft","Apontamentos AFT"]);
+ const pend=checarTudo().filter(x=>x.grav==="impede").length;
+ h+='<div class="card"><details><summary>Estabelecimento e escritório'+(pend?(' — '+pend+' pendência(s) na Conferência'):'')+'</summary><div class="inner">'+
+  esc2.map(x=>'<button class="btn ghost" style="width:100%;margin-bottom:6px;text-align:left" onclick="go(\''+x[0]+'\')">'+esc(x[1])+'</button>').join("")+
+  '<button class="btn ghost" style="width:100%;margin-top:6px" onclick="MODO_ABAS=!MODO_ABAS;toast(MODO_ABAS?\'Barra de abas antiga ligada.\':\'Barra de abas antiga desligada.\')">Ligar/desligar a barra de abas antiga</button>'+
+  '</div></details></div>';
+ return h;
+}
 
 /* binding */
 function setv(path,val){const seg=path.split(".");let o=atual;for(let i=0;i<seg.length-1;i++)o=o[seg[i]];o[seg[seg.length-1]]=val;}
@@ -551,7 +621,7 @@ function attachMics(){
 function render(){
   const el=document.getElementById("app");
   if(!atual||aba==="inicio"){el.innerHTML=viewInicio();return;}
-  const V={ident:viewIdent,amb:viewAmbiente,cond:viewCondicionantes,nr24:viewNR24,pae:viewPAE,aft:viewAft,achados:viewAchados,riscos:viewRiscos,plano:viewPlano,ergo:viewErgo,fisicos:viewFisicos,
+  const V={setor:viewSetor,ident:viewIdent,amb:viewAmbiente,cond:viewCondicionantes,nr24:viewNR24,pae:viewPAE,aft:viewAft,achados:viewAchados,riscos:viewRiscos,plano:viewPlano,ergo:viewErgo,fisicos:viewFisicos,
    quimicos:viewQuimicos,biologicos:viewBio,acidente:viewAcid,oitiva:viewOitiva,fotos:viewFotos,aet:viewAet,
    orient:viewOrient,biosit:viewBioSit,a14:viewA14,qui:viewQui,quinovo:viewQuiNovo,quiuso:viewQuiUso,ca:viewCA,conf:viewConf,resumo:viewResumo,parecer:viewParecer};
   FOTOREG.length=0;
@@ -1278,7 +1348,7 @@ function viewParecer(){return '<div class="card"><h2>Parecer técnico</h2>'+inp(
  '<p class="muted">Responsável: '+esc(atual.ident.resp||"—")+" — "+esc(atual.ident.registro||"")+". Data: "+esc(atual.ident.data||"")+'.</p></div>';}
 
 /* ações */
-function novaFicha(){const f=fichaVazia();fichas.push(f);atual=JSON.parse(JSON.stringify(f));aba="ident";salvar(false);renderSetorSel();renderTabs();render();}
+function novaFicha(){const f=fichaVazia();fichas.push(f);atual=JSON.parse(JSON.stringify(f));aba="setor";salvar(false);renderSetorSel();renderTabs();render();}
 /* ===== Persistência à prova de campo =====
    Regra: nada que foi digitado pode depender de um único evento.
    - grava em input E change (o seletor só dispara change em alguns navegadores);
@@ -1650,7 +1720,7 @@ function aplicarImport(o){
  fichas=preCarregar(); migrarIlum(); migrarEPIs(); lsSet(KEYF(),fichas);
  idxPut({id:id,nome:o.empresa.nome||"",fantasia:o.empresa.fantasia||"",cidade:o.empresa.cidade||"",
    uf:o.empresa.estado||"",nsetores:o.setores.length,importado:hoje()});
- atual=fichas.length?JSON.parse(JSON.stringify(fichas[0])):null; aba="ident";
+ atual=fichas.length?JSON.parse(JSON.stringify(fichas[0])):null; aba="setor";
  boot(); toast("Importado: "+(o.empresa.nome||id));
 }
 function arqSGG(input){const f=input.files&&input.files[0];if(!f)return;const r=new FileReader();
@@ -1667,13 +1737,13 @@ function arqBackup(input){const f=input.files&&input.files[0];if(!f)return;const
   EMPID=id;lsSet(APPKEY+"_atual",id);DADOS=lsGet(KEYD(),null);
   fichas=o;migrarIlum();migrarEPIs();lsSet(KEYF(),fichas);
   idxPut({id:id,nome:nome,fantasia:"(restaurado de backup)",nsetores:o.length,importado:hoje()});
-  atual=JSON.parse(JSON.stringify(fichas[0]));aba="ident";boot();toast("Backup restaurado: "+o.length+" ficha(s).");};
+  atual=JSON.parse(JSON.stringify(fichas[0]));aba="setor";boot();toast("Backup restaurado: "+o.length+" ficha(s).");};
  r.readAsText(f);input.value="";}
 function empresaEmBranco(){const id="branco_"+Date.now();
  EMPID=id;lsSet(APPKEY+"_atual",id);DADOS=null;
  const f=fichaVazia();fichas=[f];lsSet(KEYF(),fichas);
  idxPut({id:id,nome:"(ficha em branco)",fantasia:"",nsetores:1,importado:hoje()});
- atual=JSON.parse(JSON.stringify(f));aba="ident";boot();}
+ atual=JSON.parse(JSON.stringify(f));aba="setor";boot();}
 function abrirEmpresa(id){carregarEmpresa(id);boot();}
 function removerEmpresa(id){
  perguntar("Remover esta empresa deste aparelho? As fichas preenchidas serão apagadas. Exporte o backup antes se ainda precisar delas.",()=>remEmp(id));}
@@ -2163,7 +2233,7 @@ function novoSubsetor(){
  f.funcionarios=(pai.funcionarios||[]).slice();
  f.sgg={id_avaliacao:"",data:"",data_validade:""};
  salvar(false); fichas.push(f); lsSet(KEYF(),fichas);
- atual=JSON.parse(JSON.stringify(f)); aba="ident";
+ atual=JSON.parse(JSON.stringify(f)); aba="setor";
  renderSetorSel(); renderTabs(); render(); window.scrollTo(0,0);
  toast("Subsetor criado dentro de "+(pai.ident.setor||"—")+". Dê o nome dele no campo Setor.");
 }
@@ -4037,7 +4107,7 @@ function textoAmbiente(){
 function usarTextoAmbiente(){
  const t=textoAmbiente();
  if(!t){toast("Preencha o ambiente primeiro.");return;}
- atual.ident.descricao=t;salvar(false);aba="ident";renderTabs();render();
+ atual.ident.descricao=t;salvar(false);aba="setor";renderTabs();render();
  toast("Descrição do ambiente montada na Identificação.");
 }
 
@@ -4830,8 +4900,9 @@ async function exportarFotosZip(){
    já aplicada, assinaturas e a planilha de legendas. Cada arquivo leva o nome da
    empresa, de quem coletou, a data e a hora. O envio usa o compartilhamento do
    Android (Drive, WhatsApp); se o aparelho não permitir, baixa um ZIP.           */
-const APP_VERSAO="2.0.0";
+const APP_VERSAO="2.1.0";
 const APP_DATA="11/12/2026";
+try{document.getElementById("hver").textContent="v"+APP_VERSAO;}catch(e){}
 function aparelho(){let v=lsGet(APPKEY+"_aparelho",null);
  if(!v||!v.id){v={id:"AP"+Date.now().toString(36)+Math.random().toString(36).slice(2,6),nome:""};lsSet(APPKEY+"_aparelho",v);}
  return v;}
