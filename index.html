@@ -107,7 +107,7 @@ dialog .df{padding:10px 14px;display:flex;gap:8px;border-top:1px solid var(--lin
 <body>
 <header><div style="font-size:19px">🛡️</div>
 <h1>Ficha de Campo SST <span id="hver" style="font-size:11px;font-weight:600;opacity:.8;border:1px solid rgba(255,255,255,.5);border-radius:6px;padding:1px 5px;vertical-align:middle"></span><div class="st" id="hsub">Avaliação de riscos</div></h1>
-<button class="pill" id="btemp" onclick="trocarEmpresa()" style="border:none;cursor:pointer">Empresas</button>
+<button class="pill" id="btemp" onclick="trocarEmpresa()" style="border:none;cursor:pointer;font-weight:700;padding:8px 12px;font-size:13px">⇄ Empresas</button>
 <span class="pill" id="netpill">—</span></header>
 <div class="setorsel" id="setorsel" style="display:none"></div>
 <div class="tabs" id="tabs"></div>
@@ -415,7 +415,7 @@ function migrarEPIs(){
 function reconciliar(){
   if(!(DADOS&&DADOS.setores&&fichas))return;
   DADOS.setores.forEach(sx=>{const f=fichas.find(x=>x.id==="SET"+sx.id_setor);
-    if(f){f.funcionarios=(sx.funcionarios||[]).slice();f.aft=(sx.aft||[]).slice();}});
+    if(f){f.funcionarios=(sx.funcionarios||[]).slice().concat(f.funcFora||[]);f.aft=(sx.aft||[]).slice();}});
   lsSet(KEYF(),fichas);
 }
 // reconcilia dados de referência do SGG nos rascunhos salvos (quadro de funcionários com atividade, apontamentos)
@@ -438,7 +438,7 @@ function trocarFicha(id){salvar(false);const f=fichas.find(x=>x.id===id);if(f){a
 
 function renderTabs(){
   const t=document.getElementById("tabs");
-  if(!atual){t.innerHTML="";t.style.display="none";return;}
+  if(!atual||aba==="inicio"){t.innerHTML="";t.style.display="none";return;}
   t.style.display="flex";
   const top=document.getElementById("setorsel").style.display==="none"?"48px":"96px";
   t.style.top=top;
@@ -466,16 +466,56 @@ const GERAL=[["ruido","Ruído"],["calor","Calor"],["vibr","Vibração"],["ilum",
  ["qui","Químico"],["bio","Biológico"],["acid","Acidente / elétrica"],["aep","AEP (ergonomia)"]];
 function geral(){if(!atual.geral)atual.geral={itens:{},nota:""};if(!atual.geral.itens)atual.geral.itens={};return atual.geral;}
 function tgGeral(k){const g=geral();g.itens[k]=!g.itens[k];salvar(false);render();}
-function contaSetor(){
- const f=atual,fi=f.fisicos||{};
+function contaSetor(f){
+ f=f||atual;const fi=f.fisicos||{};
  const nfis=k=>(fi[k]||[]).length;
  const ergoResp=(f.ergo||[]).filter(x=>x&&x.s).length;
  const acidResp=(f.acidente||[]).filter(x=>x&&x.s).length;
- return {ruido:nfis("ruido"),calor:nfis("calor"),vibr:nfis("vibr"),ilum:(f.ilum||[]).length,frio:nfis("frio"),umid:nfis("umid"),
+ const R={ruido:nfis("ruido"),calor:nfis("calor"),vibr:nfis("vibr"),ilum:(f.ilum||[]).length,frio:nfis("frio"),umid:nfis("umid"),
   qui:(f.quimicos||[]).length+(f.quimicosUso||[]).length,bio:(f.biologicos||[]).length,acid:acidResp,aep:ergoResp,
   fotos:(f.fotos||[]).length,riscos:(f.riscos||[]).filter(r=>r._tipo==="existente").length,
   novos:(f.riscos||[]).filter(r=>r._tipo==="novo").length,oitiva:(f.oitiva||[]).length};
+ (f.pendMed||[]).forEach(m=>{const k={"Ruído":"ruido","Calor":"calor","Vibração":"vibr","Iluminação":"ilum","Químico":"qui"}[m.agente];if(k)R[k]++;});
+ R.aep+=(f.aeps||[]).length;
+ return R;
 }
+function faltaNoSetor(f){const g=((f.geral||{}).itens)||{},c=contaSetor(f);return GERAL.filter(x=>g[x[0]]&&!c[x[0]]).map(x=>x[1]);}
+/* ---- medições em andamento e retornos ---- */
+const PM_AG=["Ruído","Calor","Vibração","Iluminação","Químico","Outro"];
+const PM_ST=["Em andamento","Agendar retorno","Concluída"];
+function pmL(){return atual.pendMed=atual.pendMed||[];}
+function horaAgora(){const d=new Date(),p=n=>(n<10?"0":"")+n;return p(d.getHours())+":"+p(d.getMinutes());}
+function addPM(){pmL().push({agente:"Ruído",situacao:"Em andamento",func:"",aparelho:"",inicio:horaAgora(),fim:"",retorno:"",obs:""});salvar(false);render();}
+function setPM(i,k,v,r){pmL()[i][k]=v;if(r){salvar(false);render();}}
+function funcPM(i,v){pmL()[i].func=(v==="__outro__"?"":v);render();}
+function delPM(i){if(!confirm("Remover esta medição da lista?"))return;pmL().splice(i,1);salvar(false);render();}
+function cardPM(){
+ const L=pmL(),sel=(arr,v,fn)=>'<select onchange="'+fn+'">'+arr.map(a=>'<option '+(v===a?"selected":"")+'>'+a+'</option>').join("")+'</select>';
+ const abertas=L.filter(m=>m.situacao!=="Concluída").length;
+ let h='<div class="card"><h2>Medições em andamento e retornos'+(abertas?(' <span class="pill">'+abertas+'</span>'):'')+'</h2>'+
+  '<p class="hint">Colocou o dosímetro em alguém? Registre aqui para não esquecer de retirar. Use também para o que ficou para outro dia.</p>';
+ L.forEach((m,i)=>{
+  h+='<div class="row" style="'+(m.situacao==="Concluída"?"opacity:.7":"border-left:4px solid var(--laranja)")+'"><div class="top"><span class="ttl">'+esc(m.agente)+' — '+esc(m.situacao)+'</span><button class="btn del" onclick="delPM('+i+')">remover</button></div>'+
+   '<div class="grid2"><div><label>O que está sendo medido</label>'+sel(PM_AG,m.agente,"setPM("+i+",'agente',this.value,1)")+'</div>'+
+   '<div><label>Situação</label>'+sel(PM_ST,m.situacao,"setPM("+i+",'situacao',this.value,1)")+'</div></div>'+
+   funcHTML("Com quem está o aparelho / quem é avaliado",m.func,"funcPM("+i+",this.value)","setPM("+i+",'func',this.value)")+
+   '<div class="grid3"><div><label>Aparelho</label><input value="'+esc(m.aparelho||"")+'" oninput="setPM('+i+',\'aparelho\',this.value)" placeholder="nº ou nome"></div>'+
+   '<div><label>Início</label><input type="time" data-nomic="1" value="'+esc(m.inicio||"")+'" oninput="setPM('+i+',\'inicio\',this.value)"></div>'+
+   '<div><label>Retirada</label><input type="time" data-nomic="1" value="'+esc(m.fim||"")+'" oninput="setPM('+i+',\'fim\',this.value)"></div></div>'+
+   (m.situacao==="Agendar retorno"?('<label>Quando voltar</label><input value="'+esc(m.retorno||"")+'" oninput="setPM('+i+',\'retorno\',this.value)" placeholder="ex.: outro dia, no horário mais quente; com o medidor de vibração">'):'')+
+   '<label>Observações</label><textarea oninput="setPM('+i+',\'obs\',this.value)" placeholder="atividade no período, pausas, o que aconteceu">'+esc(m.obs||"")+'</textarea></div>';});
+ return h+'<button class="btn add" onclick="addPM()">+ Medição em andamento ou retorno</button></div>';
+}
+/* ---- risco novo em três campos ---- */
+function riscoRapido(){const g=id=>((document.getElementById(id)||{}).value||"").trim();const q=g("rq1");
+ if(!q){toast("Diga qual é o risco.");return;}
+ const r=riscoNovo();r.risco=q;if(g("rq2"))r.fontes=[g("rq2")];r.observacoes=g("rq3");r._rapido=true;
+ atual.riscos.push(r);salvar(false);render();toast("Risco guardado. A classificação fica para depois.");}
+/* ---- grupos de exposição (GES) ---- */
+function gesL(){return atual.ges=atual.ges||[];}
+function addGES(){gesL().push({nome:"",funcoes:"",difere:""});salvar(false);render();}
+function setGES(i,k,v){gesL()[i][k]=v;}
+function delGES(i){if(!confirm("Remover este grupo?"))return;gesL().splice(i,1);salvar(false);render();}
 function viewSetor(){
  const g=geral(),c=contaSetor();
  const falta=GERAL.filter(x=>g.itens[x[0]]&&!c[x[0]]).map(x=>x[1]);
@@ -504,6 +544,32 @@ function viewSetor(){
   bt("oitiva","Ouvir trabalhador",c.oitiva,"relato e percepção de risco")+
   bt("ident","Identificação","","setor, cargos, jornada")+
   '</div></div>';
+ h+=cardPM();
+ if(!atual.epiSetor)atual.epiSetor={epis:[],epcs:[]};
+ h+='<div class="card"><h2>EPI e EPC do setor</h2>'+
+  '<p class="hint">Anote o que você viu em uso, mesmo sem saber ainda a qual risco pertence. A ligação com o risco é feita depois.</p>'+
+  '<label>EPI em uso (nome e CA)</label><div class="lst-slot" data-t="epi" data-p="epiSetor"></div>'+
+  '<label style="margin-top:12px">EPC existente</label><div class="lst-slot" data-t="epc" data-p="epiSetor"></div></div>';
+ const novos=(atual.riscos||[]).filter(r=>r._tipo==="novo"&&r.risco);
+ h+='<div class="card"><h2>Risco novo'+(novos.length?(' <span class="pill">'+novos.length+'</span>'):'')+'</h2>'+
+  '<p class="hint">Viu um risco que não está na lista do SGG? Três campos bastam em campo.</p>'+
+  novos.map(r=>'<div class="listed"><span><b>'+esc(r.risco)+'</b>'+((r.fontes||[]).length?('<br><span class="muted">'+esc(String(r.fontes[0]).slice(0,80))+'</span>'):'')+'</span><span class="muted">novo</span></div>').join("")+
+  '<label>Qual é o risco</label><input id="rq1" placeholder="ex.: queda de mesmo nível, ruído da serra">'+
+  '<label>De onde vem (fonte)</label><input id="rq2" placeholder="ex.: piso molhado junto à pia">'+
+  '<label>O que você observou</label><textarea id="rq3" placeholder="quem fica exposto, por quanto tempo, o que já existe de proteção"></textarea>'+
+  '<button class="btn add" onclick="riscoRapido()">+ Guardar risco novo</button></div>';
+ h+='<div class="card"><details '+(((atual.turnos||[]).length||atual.ident.lider)?"open":"")+'><summary>Jornada, turnos e pessoas</summary><div class="inner">'+
+  '<label>Líder ou gestor do setor</label><input value="'+esc(atual.ident.lider||"")+'" oninput="atual.ident.lider=this.value" placeholder="quem acompanhou a visita neste setor">'+
+  '<div class="grid2"><div><label>Jornada</label><input value="'+esc(atual.ident.jornada||"")+'" oninput="atual.ident.jornada=this.value" placeholder="ex.: 07:00 às 16:00"></div>'+
+  '<div><label>Nº de trabalhadores</label><input type="number" data-nomic="1" value="'+esc(atual.ident.ntrab||"")+'" oninput="atual.ident.ntrab=this.value"></div></div>'+
+  viewTurnos()+'</div></details></div>';
+ h+='<div class="card"><details '+(gesL().length?"open":"")+'><summary>Grupos de exposição (GES) <span class="pill">'+gesL().length+'</span></summary><div class="inner">'+
+  '<p class="hint">Use quando, no mesmo setor, funções diferentes têm exposição diferente. Ex.: cozinheiro junto ao fogão e auxiliar de produção longe dele.</p>'+
+  gesL().map((g2,i)=>'<div class="row"><div class="top"><span class="ttl">Grupo '+(i+1)+'</span><button class="btn del" onclick="delGES('+i+')">remover</button></div>'+
+   '<label>Nome do grupo</label><input value="'+esc(g2.nome)+'" oninput="setGES('+i+',\'nome\',this.value)" placeholder="ex.: Cocção">'+
+   '<label>Funções que entram neste grupo</label><input value="'+esc(g2.funcoes)+'" oninput="setGES('+i+',\'funcoes\',this.value)" placeholder="ex.: cozinheiro, chapeiro">'+
+   '<label>O que muda na exposição deste grupo</label><textarea oninput="setGES('+i+',\'difere\',this.value)" placeholder="ex.: fica junto ao fogão a jornada toda; os demais só passam pelo local">'+esc(g2.difere)+'</textarea></div>').join("")+
+  '<button class="btn add" onclick="addGES()">+ Grupo de exposição</button></div></details></div>';
  h+='<div class="card"><h2>Já no SGG</h2>'+
   '<p class="hint">Só para consulta. O que você não reavaliar continua valendo como está no sistema.</p>';
  const ex=(atual.riscos||[]).filter(r=>r._tipo==="existente");
@@ -677,7 +743,7 @@ function viewTurnos(){
   '<button class="btn add" onclick="addTurno()">+ Adicionar turno</button></div>';
 }
 function addTurno(){if(!atual.turnos)atual.turnos=[];atual.turnos.push({turno:"",horario:"",intervalo:"",ntrab:"",dias:"",cargos:""});render();}
-function delTurno(i){atual.turnos.splice(i,1);render();}
+function delTurno(i){if(!confirm("Remover este turno?"))return;atual.turnos.splice(i,1);render();}
 function setTurno(i,k,v){atual.turnos[i][k]=v;}
 function viewRTblock(){
  RESP=respLista();
@@ -957,7 +1023,19 @@ function funcHTML(lbl,val,onCh,onFree){
  const known=atual.funcionarios.some(f=>f.nome===val);
  return '<label>'+lbl+'</label><select onchange="'+onCh+'">'+funcOptions(val||"")+'</select>'+
   (!known?'<input value="'+esc(val||"")+'" oninput="'+onFree+'" placeholder="nome do funcionário (não cadastrado)" style="margin-top:4px">':'')+
-  funcInfo(val);
+  BT_FORA+funcInfo(val);
+}
+/* Funcionário que não está na lista vinda do SGG: entra uma vez e passa a aparecer em
+   TODAS as avaliações deste setor, marcado como fora da lista. Vai anotado no envio. */
+const BT_FORA='<button type="button" class="btn ghost noprint" style="margin-top:6px;min-height:40px;font-size:13px" onclick="addFuncFora()">+ Funcionário fora da lista</button>';
+function addFuncFora(){
+ const n=(prompt("Nome do funcionário que não está na lista:","")||"").trim(); if(!n)return;
+ const fu=(prompt("Função dele (pode deixar em branco):","")||"").trim();
+ if(!atual.funcionarios)atual.funcionarios=[];
+ if(atual.funcionarios.some(f=>norm(f.nome)===norm(n))){toast("Esse nome já está na lista deste setor.");return;}
+ const o={nome:n,funcao:fu,atividade:"",_fora:true};
+ atual.funcionarios.push(o); if(!atual.funcFora)atual.funcFora=[]; atual.funcFora.push(o);
+ salvar(false);render();toast(n+" incluído. Agora selecione o nome na lista.");
 }
 function funcSelNode(getV,setV){const w=document.createElement("div");
  if(!hasRoster()){w.innerHTML='<label>Funcionário avaliado (opcional)</label>';const el=document.createElement("input");el.value=getV()||"";el.oninput=e=>setV(e.target.value);w.appendChild(el);return w;}
@@ -967,7 +1045,7 @@ function funcSelNode(getV,setV){const w=document.createElement("div");
  w.appendChild(s);const ti=document.createElement("input");ti.placeholder="nome (não cadastrado)";ti.value=(val&&!known)?val:"";ti.style.marginTop="4px";ti.style.display=(val&&!known)?"block":"none";ti.oninput=e=>setV(e.target.value);
  const info=document.createElement("div");info.innerHTML=funcInfo(val);
  s.onchange=e=>{const v=e.target.value;if(v==="__outro__"){ti.style.display="block";ti.focus();setV(ti.value);info.innerHTML="";}else{ti.style.display="none";setV(v);info.innerHTML=funcInfo(v);}};
- w.appendChild(ti);w.appendChild(info);return w;}
+ w.appendChild(ti);const bf=document.createElement("div");bf.innerHTML=BT_FORA;w.appendChild(bf);w.appendChild(info);return w;}
 function setSetor(v){if(v==="__outro__"){atual.ident.setor="";render();return;}atual.ident.setor=v;
  const src=(DADOS&&DADOS.setores)?DADOS.setores.find(s=>s.setor===v):null;
  if(src){atual.funcionarios=(src.funcionarios||[]).slice();
@@ -1051,7 +1129,7 @@ function formRisco(r,i){
 
 /* ergonomia (AEP) e acidente — checklist C/NC/NA 5x5 */
 function viewErgo(){let idx=0,html='<div class="card"><h2>Ergonomia — AEP (NR-17)</h2><p class="hint">Marque C / NC / N.A. Para NC, informe Severidade e Probabilidade (AIHA 2); o nível é automático. Para desmarcar, toque de novo no botão que está aceso.</p>'+
- funcHTML("Funcionário avaliado",atual.ergoFunc,"setErgoFunc(this.value)","setErgoFuncFree(this.value)");
+ aepBarra()+funcHTML("Funcionário avaliado",atual.ergoFunc,"setErgoFunc(this.value)","setErgoFuncFree(this.value)");
  ERGO.forEach(g=>{html+='<details open><summary>'+g[0]+'</summary><div class="inner">';g[1].forEach(it=>{html+=itemRisco("ergo",idx,it,true);idx++;});html+='</div></details>';});
  return html+blocoIlum()+'<label>Fotos</label><div class="foto-slot" data-p="" data-fld="ergoFotos"></div>'+sigHTML("","ergoAssinatura")+'</div>';}
 /* Iluminância: agente ergonômico. Um posto, vários pontos, média simples dos pontos.
@@ -1083,12 +1161,43 @@ function blocoIlum(){
   '<p class="hint">Agente ergonômico. Um posto pode ter vários pontos; o resultado é a <b>média simples</b> dos pontos. A malha da NHO 11 fica para a avaliação detalhada (AET).</p>'+
   (rows||'<p class="muted">Nenhum posto.</p>')+'<button class="btn add" onclick="addIlum()">+ Adicionar posto</button></div></details>';}
 function addIlum(){(atual.ilum=atual.ilum||[]).push({local:"",func:"",equip:(EQUIP.ilum[0]||""),obs:"",epcs:[],epis:[],fotos:[],pts:[{onde:"",lux:""}]});render();}
-function delIlum(i){atual.ilum.splice(i,1);render();}
+function delIlum(i){if(!confirm("Remover este posto?"))return;atual.ilum.splice(i,1);render();}
 function setIlum(i,k,v){atual.ilum[i][k]=v;}
 function funcIlum(i,v){atual.ilum[i].func=(v==="__outro__"?"":v);render();}
 function addIlumPt(i){(atual.ilum[i].pts=atual.ilum[i].pts||[]).push({onde:"",lux:""});render();}
 function delIlumPt(i,j){atual.ilum[i].pts.splice(j,1);render();}
 function setIlumPt(i,j,k,v){atual.ilum[i].pts[j][k]=v;if(k==="lux")render();}
+/* ---- AEP por funcionário ----
+   A AEP aberta na tela é a "ativa" (campos de sempre). As outras do mesmo setor
+   ficam guardadas em atual.aeps e trocam de lugar com a ativa ao abrir.          */
+function ergoBranco(){return ERGO.flatMap(g=>g[1].map(()=>({s:"",sev:"",prob:"",obs:"",acao:""})));}
+function aepAtiva(){return{func:atual.ergoFunc||"",assinatura:atual.ergoAssinatura||"",ergo:atual.ergo||ergoBranco(),fotos:atual.ergoFotos||[],data:atual.ergoData||hoje()};}
+function aepCarrega(a){atual.ergoFunc=a.func||"";atual.ergoAssinatura=a.assinatura||"";atual.ergo=a.ergo||ergoBranco();atual.ergoFotos=a.fotos||[];atual.ergoData=a.data||hoje();}
+function aepTemAlgo(a){return !!(a.func||a.assinatura||(a.fotos||[]).length||(a.ergo||[]).some(x=>x&&x.s));}
+function aepNova(copiar){
+ if(!atual.aeps)atual.aeps=[];
+ const cur=aepAtiva();
+ if(!aepTemAlgo(cur)){toast("A AEP aberta ainda está em branco. Preencha esta primeiro.");return;}
+ atual.aeps.push(cur);
+ aepCarrega({func:"",assinatura:"",fotos:[],data:hoje(),ergo:copiar?JSON.parse(JSON.stringify(cur.ergo)):ergoBranco()});
+ salvar(false);render();window.scrollTo(0,0);
+ toast(copiar?"Nova AEP com as respostas copiadas. Escolha o funcionário e confira.":"Nova AEP em branco. Escolha o funcionário.");
+}
+function aepAbrir(i){const cur=aepAtiva();const x=atual.aeps[i];if(!x)return;
+ if(aepTemAlgo(cur))atual.aeps[i]=cur;else atual.aeps.splice(i,1);
+ aepCarrega(x);salvar(false);render();window.scrollTo(0,0);}
+function aepBarra(){
+ const L=atual.aeps||[];const resp=a=>(a.ergo||[]).filter(x=>x&&x.s).length;
+ let h='<div class="quantbox" style="margin:0 0 10px"><strong>AEP aberta: '+esc(atual.ergoFunc||"funcionário ainda não escolhido")+'</strong>'+
+  '<span class="muted"> · '+resp(aepAtiva())+' item(ns) respondido(s)'+(atual.ergoAssinatura?' · assinada':' · sem assinatura')+'</span>';
+ if(L.length){h+='<p class="muted" style="margin:8px 0 4px">Outras AEPs deste setor ('+L.length+'):</p>';
+  L.forEach((a,i)=>{h+='<div class="listed"><span><b>'+esc(a.func||"sem nome")+'</b><br><span class="muted">'+resp(a)+' item(ns)'+(a.assinatura?' · assinada':' · sem assinatura')+'</span></span>'+
+   '<button class="btn ghost" style="min-height:40px" onclick="aepAbrir('+i+')">Abrir</button></div>';});}
+ h+='<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">'+
+  '<button class="btn add" style="flex:1 1 45%" onclick="aepNova(false)">+ Nova AEP (outro funcionário)</button>'+
+  '<button class="btn ghost" style="flex:1 1 45%" onclick="aepNova(true)">+ Nova AEP copiando estas respostas</button></div></div>';
+ return h;
+}
 function setErgoFunc(v){atual.ergoFunc=(v==="__outro__"?"":v);render();}
 function setErgoFuncFree(v){atual.ergoFunc=v;}
 function viewAcid(){let html='<div class="card"><h2>Riscos de acidente e ambiente</h2><p class="hint">Inspeção observacional. Marque C / NC / N.A. e classifique as NC.</p>'+
@@ -1193,7 +1302,7 @@ function fisRow(key,i,m,kind){
   '<label>Fotos</label><div class="foto-slot" data-p="fisicos.'+key+'.'+i+'"></div>'+
   sigHTML("fisicos."+key+"."+i)+'</div>';}
 function addFis(key){atual.fisicos[key].push({local:"",equip:"",tipo:key==="ruido"?"Dosimetria (dose %)":"",atividade:"",valor:"",tempo:"",min:"",taxa:"",func:"",fonte:"",epcs:[],epis:[],obs:""});render();}
-function delFis(key,i){atual.fisicos[key].splice(i,1);render();}
+function delFis(key,i){if(!confirm("Remover este registro?"))return;atual.fisicos[key].splice(i,1);render();}
 function setFis(key,i,k,v){atual.fisicos[key][i][k]=v;}
 function funcFis(key,i,v){if(v==="__outro__"){atual.fisicos[key][i].func="";}else atual.fisicos[key][i].func=v;render();}
 
@@ -1227,7 +1336,7 @@ function viewBio(){const rows=atual.biologicos.map((b,i)=>'<div class="row"><div
  return '<div class="card"><h2>Agentes biológicos</h2><p class="hint">Avaliação qualitativa, onde houver exposição.</p>'+(rows||'<p class="muted">Nenhum.</p>')+
   '<button class="btn add" onclick="atual.biologicos.push({nome:\'\',obs:\'\',epi:\'\',fonte:\'\',epcs:[],epis:[],func:\'\'});render()">+ Adicionar biológico</button></div>';}
 function setLista(mod,i,k,v){atual[mod][i][k]=v;}
-function delLista(mod,i){atual[mod].splice(i,1);render();}
+function delLista(mod,i){if(!confirm("Remover este item?"))return;atual[mod].splice(i,1);render();}
 
 /* oitiva */
 function viewOitiva(){
@@ -1241,7 +1350,7 @@ function viewOitiva(){
      nomeField='<label>Nome (selecione do quadro ou "Outro")</label><select onchange="oitNome('+i+',this.value)">'+
        '<option value=""></option>'+atual.funcionarios.map(fn=>'<option value="'+esc(fn.nome)+'" '+(t.nome===fn.nome?'selected':'')+'>'+esc(fn.nome)+(fn.funcao?(' — '+esc(fn.funcao)):'')+'</option>').join("")+
        '<option value="__outro__" '+((!known&&(t.nome||t._outro))?'selected':'')+'>Outro / não cadastrado (outra unidade)</option></select>'+
-       ((!known&&(t.nome||t._outro))?'<label>Nome (não cadastrado)</label><input value="'+esc(t.nome)+'" oninput="setLista(\'oitiva\','+i+',\'nome\',this.value)">':'');
+       ((!known&&(t.nome||t._outro))?'<label>Nome (não cadastrado)</label><input value="'+esc(t.nome)+'" oninput="setLista(\'oitiva\','+i+',\'nome\',this.value)">':'')+BT_FORA;
    } else { nomeField='<label>Nome</label><input value="'+esc(t.nome)+'" oninput="setLista(\'oitiva\','+i+',\'nome\',this.value)">'; }
    return '<div class="row"><div class="top"><span class="ttl">Trabalhador '+(i+1)+'</span><button class="btn del" onclick="delLista(\'oitiva\','+i+')">remover</button></div>'+
     nomeField+
@@ -1604,7 +1713,16 @@ function exportarSGG(){salvar(false);
      parecer_de_campo:(f.parecer&&(f.parecer.sintese||f.parecer.conclusao))?f.parecer:undefined,
      _subsetor:f.subsetor?{candidato_a_setor_novo:true,setor_pai:f.paiSetor||"",
        nota:"criado em campo; decidir se vira setor no SGG ou permanece agrupado no setor-pai"}:undefined,
-     _referencia_campo:{unidade:f.ident.unidade,cargos:f.ident.ghe,n_trabalhadores:f.ident.ntrab,nota:"apoio de campo — NAO gravado no SGG"}});
+     _referencia_campo:{unidade:f.ident.unidade,cargos:f.ident.ghe,n_trabalhadores:f.ident.ntrab,lider_ou_gestor:f.ident.lider||undefined,nota:"apoio de campo — NAO gravado no SGG"},
+     visao_geral_do_setor:(function(){const g=f.geral||{},it=GERAL.filter(x=>(g.itens||{})[x[0]]).map(x=>x[1]);
+       return (it.length||g.nota)?{existe_no_setor:it,ainda_sem_registro:faltaNoSetor(f),observacoes:g.nota||undefined}:undefined;})(),
+     epi_epc_do_setor:(function(){const e=f.epiSetor||{};return ((e.epis||[]).length||(e.epcs||[]).length)?
+       {_nota:"vistos em uso no setor, ainda sem ligacao com um risco",epis:e.epis||[],epcs:e.epcs||[]}:undefined;})(),
+     medicoes_em_andamento_e_retornos:(f.pendMed||[]).length?f.pendMed:undefined,
+     aep_por_funcionario:(f.aeps||[]).length?[{funcionario:f.ergoFunc||"",assinada:!!f.ergoAssinatura,itens:aep}].concat(
+       f.aeps.map(a=>({funcionario:a.func||"",data:a.data||undefined,assinada:!!a.assinatura,itens:aepPayload({ergo:a.ergo})}))):undefined,
+     grupos_de_exposicao:(f.ges||[]).filter(g=>g.nome||g.funcoes).length?f.ges:undefined,
+     funcionarios_fora_da_lista:(f.funcFora||[]).length?f.funcFora.map(x=>({nome:x.nome,funcao:x.funcao||""})):undefined});
    if(plano.length)resumoPlano+=plano.length;
    const man=f.riscos.filter(r=>r._tipo==="existente"&&r.acao==="manter").length;
    resumo+='<div class="listed"><span><b>'+esc(f.ident.setor||"(setor)")+'</b>'+(f.subsetor?' <span class="pill">subsetor</span>':'')+'</span><span class="muted">manter '+man+' · alterar '+alt.length+' · incluir '+inc.length+' · eliminar '+eli.length+(plano.length?(' · plano '+plano.length):'')+'</span></div>';});
@@ -1673,12 +1791,15 @@ function viewInicio(){
  let h='<div class="card"><h2>Ficha de Campo SST</h2>'+
   '<p class="hint">Coleta de dados em campo para avaliação de riscos. O app não guarda dados de cliente: você importa o arquivo da empresa no início do trabalho e exporta ao final.</p></div>';
  if(ix.length){
-  h+='<div class="card"><h2>Empresas neste aparelho</h2><p class="hint">Trabalhos já importados. Os dados ficam só neste navegador.</p>';
+  h+='<div class="card"><h2>Empresas avaliadas neste aparelho</h2><p class="hint">Toque em Abrir para voltar a qualquer uma. Os dados ficam guardados neste aparelho mesmo depois do envio.</p>';
   ix.forEach(e=>{
     h+='<div class="row"><div class="top"><span class="ttl">'+esc(e.nome||e.id)+'</span>'+
       '<button class="btn del" onclick="removerEmpresa(\''+esc(e.id)+'\')">remover</button></div>'+
       '<p class="muted">'+esc(e.fantasia||"")+(e.cidade?(" · "+esc(e.cidade)+"/"+esc(e.uf||"")):"")+
       ' · '+(e.nsetores||0)+' setor(es) · importado em '+esc(e.importado||"—")+'</p>'+
+      (function(){const ev=lsGet(APPKEY+"_envio_"+e.id,null);
+        return ev?('<p style="margin:4px 0 0;color:var(--verde);font-weight:600">Coleta enviada em '+esc(isoParaBR(String(ev.quando).slice(0,10)))+' às '+esc(String(ev.quando).slice(11))+'</p>')
+                 :'<p style="margin:4px 0 0;color:var(--laranja);font-weight:600">Coleta ainda não enviada</p>';})()+
       '<button class="btn primary" style="width:100%;margin-top:6px" onclick="abrirEmpresa(\''+esc(e.id)+'\')">Abrir</button></div>';
   });
   h+='</div>';
@@ -2787,7 +2908,7 @@ function epiPicker(arr,tipo){
    });
   } else {
    const p=document.createElement("p"); p.className="muted"; p.style.margin="4px 0";
-   p.textContent=ehEPI?"Nenhum EPI registrado neste risco.":"Nenhum EPC registrado neste risco.";
+   p.textContent=ehEPI?"Nenhum EPI registrado aqui.":"Nenhum EPC registrado aqui.";
    box.appendChild(p);
   }
   /* ---- toque rápido: o que já aparece neste trabalho */
@@ -2811,7 +2932,8 @@ function epiPicker(arr,tipo){
   /* ---- lista padrão + digitação livre */
   const det=document.createElement("details"); det.style.marginTop="10px";
   const sm=document.createElement("summary");
-  sm.textContent=ehEPI?"Outro EPI (lista padrão ou digitar)":"Outro EPC (lista padrão ou digitar)";
+  sm.textContent=ehEPI?"+ Adicionar EPI (lista ou digitar)":"+ Adicionar EPC (lista ou digitar)";
+  sm.style.cssText="font-weight:700;color:var(--azul,#2a5298)";
   det.appendChild(sm);
   const inner=document.createElement("div"); inner.className="inner";
   const padrao=(ehEPI?EPI:EPC).filter(x=>x!=="Outro"&&x!=="Nenhum")
@@ -4847,6 +4969,7 @@ function fotosDaFicha(f){
  (f.fotos||[]).forEach(p=>add(p,p.tag,p.desc));
  ((f.amb||{}).fotos||[]).forEach(p=>add(p,"Ambiente"));
  (f.ergoFotos||[]).forEach(p=>add(p,"Ergonomia"));
+ (f.aeps||[]).forEach(a=>(a.fotos||[]).forEach(p=>add(p,"Ergonomia",a.func||"")));
  (f.acidFotos||[]).forEach(p=>add(p,"Acidente"));
  ((f.cond||{}).altFotos||[]).forEach(p=>add(p,"Trabalho em altura"));
  ((f.cond||{}).confFotos||[]).forEach(p=>add(p,"Espaco confinado"));
@@ -4900,7 +5023,7 @@ async function exportarFotosZip(){
    já aplicada, assinaturas e a planilha de legendas. Cada arquivo leva o nome da
    empresa, de quem coletou, a data e a hora. O envio usa o compartilhamento do
    Android (Drive, WhatsApp); se o aparelho não permitir, baixa um ZIP.           */
-const APP_VERSAO="2.1.0";
+const APP_VERSAO="2.2.0";
 const APP_DATA="11/12/2026";
 try{document.getElementById("hver").textContent="v"+APP_VERSAO;}catch(e){}
 function aparelho(){let v=lsGet(APPKEY+"_aparelho",null);
@@ -4980,6 +5103,12 @@ async function enviarColeta(){
   PACOTE={base:base,arquivos:arquivos,fotos:n,sigs:sigs.length};
   body.innerHTML=
    (pend?'<div class="card" style="background:#fdecea;border-color:var(--vermelho);margin:0 0 10px"><strong>'+pend+' pendência(s) na Conferência.</strong><p class="muted" style="margin:6px 0 0">Você pode enviar assim mesmo; elas vão anotadas no pacote.</p></div>':'')+
+   (function(){let r="";
+     fichas.forEach(f=>{const fa=faltaNoSetor(f),ab=(f.pendMed||[]).filter(m=>m.situacao!=="Concluída");
+      if(fa.length||ab.length)r+='<div class="listed"><span><b>'+esc(f.ident.setor||"(setor)")+'</b>'+
+       (fa.length?('<br><span class="muted">Marcado e sem registro: '+esc(fa.join(", "))+'</span>'):'')+
+       (ab.length?('<br><span class="muted">Medição aberta: '+esc(ab.map(m=>m.agente+" ("+m.situacao.toLowerCase()+")").join(", "))+'</span>'):'')+'</span></div>';});
+     return r?('<div class="card" style="background:#fff7e6;border-color:var(--laranja);margin:0 0 10px"><strong>Confira antes de enviar</strong>'+r+'</div>'):'';})()+
    '<table class="sum"><tr><th>Setores</th><td>'+fichas.length+'</td></tr><tr><th>Fotos</th><td>'+n+(lista.length>n?(' <span style="color:var(--vermelho)">('+(lista.length-n)+' não puderam ser lidas)</span>'):'')+'</td></tr>'+
    '<tr><th>Assinaturas</th><td>'+sigs.length+'</td></tr><tr><th>Tamanho</th><td>'+(kb>1024?((kb/1024).toFixed(1)+" MB"):(kb+" kB"))+'</td></tr>'+
    '<tr><th>Coletado por</th><td>'+esc(aparelho().nome)+'</td></tr><tr><th>Tarja de rosto</th><td>'+(ocultarRostos()?"ligada":"<strong style=\"color:var(--vermelho)\">DESLIGADA</strong>")+'</td></tr></table>'+
@@ -4992,7 +5121,10 @@ async function enviarColeta(){
 }
 function marcarEnvio(via){const d=new Date();const p2=n=>(n<10?"0":"")+n;
  lsSet(APPKEY+"_envio_"+(EMPID||""),{quando:hoje()+" "+p2(d.getHours())+":"+p2(d.getMinutes()),fotos:PACOTE?PACOTE.fotos:0,via:via});
- try{carimbo();}catch(e){}}
+ try{carimbo();}catch(e){}
+ try{document.getElementById("envfoot").innerHTML='<button class="btn primary" onclick="concluirEmpresa()">Concluir e ir para as empresas</button>'+
+  '<button class="btn ghost" onclick="document.getElementById(\'envdlg\').close()">Continuar nesta empresa</button>';}catch(e){}}
+function concluirEmpresa(){try{document.getElementById("envdlg").close();}catch(e){} trocarEmpresa();window.scrollTo(0,0);}
 async function pacoteCompartilhar(){
  if(!PACOTE)return;
  let files=[]; try{files=PACOTE.arquivos.map(a=>new File([a.blob],a.nome,{type:a.tipo}));}catch(e){files=[];}
@@ -5039,7 +5171,7 @@ window.addEventListener("online",net);window.addEventListener("offline",net);
 
 /* init */
 function boot(){
-  const temEmp=!!EMPID&&(fichas&&fichas.length);
+  const temEmp=!!EMPID&&(fichas&&fichas.length)&&aba!=="inicio";
   document.getElementById("barra").style.display=temEmp?"flex":"none";
   document.getElementById("setorsel").style.display=(temEmp&&fichas.length)?"block":"none";
   const sub=document.getElementById("hsub");
