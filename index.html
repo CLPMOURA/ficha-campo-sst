@@ -115,11 +115,24 @@ dialog .df{padding:10px 14px;display:flex;gap:8px;border-top:1px solid var(--lin
 <div class="bar noprint" id="barra">
 <button class="btn ghost" onclick="novoSubsetor()">+ Subsetor</button>
 <button class="btn ghost" onclick="novaFicha()">+ Setor</button>
-<button class="btn ghost" onclick="exportar()">Backup</button>
-<button class="btn ghost" onclick="exportarSGG()">Arquivo SGG</button>
-<button class="btn ghost" onclick="exportarFotosZip()">Fotos SGG</button>
-<button class="btn primary" onclick="salvar(true)">Salvar</button>
+<button class="btn ghost" onclick="abrirMais()">Mais</button>
+<button class="btn ghost" onclick="salvar(true)">Salvar</button>
+<button class="btn primary" onclick="enviarColeta()">Enviar coleta</button>
 </div>
+<dialog id="maisdlg"><div class="dh">Mais opções</div>
+<div class="dc">
+<p class="muted" id="verinfo" style="margin:0 0 10px"></p>
+<button class="btn primary" style="width:100%;margin-bottom:8px" onclick="buscarAtualizacao()">Buscar atualização do app</button>
+<button class="btn ghost" style="width:100%;margin-bottom:8px" onclick="fecharMais();exportarSGG()">Arquivo SGG (só os dados)</button>
+<button class="btn ghost" style="width:100%;margin-bottom:8px" onclick="fecharMais();exportarFotosZip()">Fotos SGG (ZIP)</button>
+<button class="btn ghost" style="width:100%;margin-bottom:8px" onclick="fecharMais();exportar()">Backup das fichas</button>
+<button class="btn ghost" style="width:100%;margin-bottom:8px" onclick="fecharMais();trocarAparelho()">Nome de quem usa este aparelho</button>
+<button class="btn ghost" style="width:100%" onclick="fecharMais();document.getElementById('dumpBruto').click()">Diagnóstico (exportação bruta)</button>
+</div>
+<div class="df"><button class="btn del" onclick="fecharMais()">Fechar</button></div></dialog>
+<dialog id="envdlg"><div class="dh">Enviar coleta</div>
+<div class="dc" id="envbody"></div>
+<div class="df" id="envfoot"></div></dialog>
 <dialog id="dlg"><div class="dh" id="dlgh">Arquivo</div>
 <div class="dc"><div id="dlgresumo"></div><textarea id="dlgout" readonly></textarea></div>
 <div class="df"><button class="btn primary" id="btbaixar" onclick="dlgBaixar()">Baixar</button>
@@ -130,6 +143,11 @@ dialog .df{padding:10px 14px;display:flex;gap:8px;border-top:1px solid var(--lin
 <div class="dc"><p id="cfmsg" style="margin:0"></p></div>
 <div class="df"><button class="btn primary" onclick="cfSim()">Confirmar</button>
 <button class="btn ghost" onclick="cfNao()">Cancelar</button></div></dialog>
+
+<dialog id="phdlg"><div class="dh">Adicionar foto</div>
+<div class="dc"><button class="btn primary" style="width:100%;min-height:56px;font-size:16px" onclick="phAbrir('cam')">📷 Câmera</button>
+<button class="btn ghost" style="width:100%;min-height:56px;font-size:16px;margin-top:10px" onclick="phAbrir('gal')">🖼️ Galeria (pode escolher várias)</button></div>
+<div class="df"><button class="btn del" onclick="document.getElementById('phdlg').close()">Cancelar</button></div></dialog>
 
 <dialog id="cpdlg"><div class="dh">Copiar risco para outros setores</div>
 <div class="dc" id="cpbody"></div>
@@ -298,7 +316,8 @@ const ACID=["Instalações elétricas sinalizadas e protegidas","Máquinas com p
 function lsGet(k,def){try{const v=localStorage.getItem(k);return v?JSON.parse(v,fotoReviver):def;}catch(e){return def;}}
 function lsSet(k,v){try{localStorage.setItem(k,JSON.stringify(v,fotoReplacer));return true;}catch(e){return false;}}
 function esc(s){return String(s==null?"":s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");}
-function hoje(){return new Date().toISOString().slice(0,10);}
+/* data LOCAL do aparelho (antes era UTC: depois das 20h de Manaus virava o dia seguinte) */
+function hoje(){const d=new Date();const p=n=>(n<10?"0":"")+n;return d.getFullYear()+"-"+p(d.getMonth()+1)+"-"+p(d.getDate());}
 
 /* modelos */
 function riscoNovo(){return{_tipo:"novo",acao:"novo",orig:"",risco:"",func:"",tipo_avaliacao:"Qualitativa",envia_esocial:"Não",
@@ -310,7 +329,7 @@ function fichaVazia(){return{id:"F"+Date.now()+Math.floor(Math.random()*99),cria
  ergoFunc:"",acidFunc:"",ergoAssinatura:"",acidAssinatura:"",ergoFotos:[],acidFotos:[],
  contexto:{epc:[],epi:[],tempo:"Habitual/Permanente",fontes:""},
  ergo:ERGO.flatMap(g=>g[1].map(()=>({s:"",sev:"",prob:"",obs:"",acao:""}))),
- fisicos:{ruido:[],calor:[],vibr:[],ilum:[]},quimicos:[],biologicos:[],
+ fisicos:{ruido:[],calor:[],vibr:[],ilum:[],frio:[],umid:[]},ilum:[],quimicos:[],biologicos:[],
  acidente:ACID.map(()=>({s:"",sev:"",prob:"",obs:""})),gatilhos:GATILHOS.map(()=>""),
  fotos:[],oitiva:[],parecer:{sintese:"",conclusao:"",reaval:""}};}
 
@@ -352,8 +371,46 @@ function carregarEmpresa(id){
   fichas=lsGet(KEYF(),null);
   if(!fichas){ fichas=(DADOS&&DADOS.setores&&DADOS.setores.length)?preCarregar():[]; lsSet(KEYF(),fichas); }
   reconciliar();
-  atual=fichas.length?JSON.parse(JSON.stringify(fichas[0])):null;
-  aba=atual?"ident":"inicio";
+  migrarIlum();
+  migrarEPIs();
+  /* volta ao setor e à tela em que você estava (se o Android fechar o app com a câmera aberta, não cai no primeiro setor) */
+  let onde=null; try{onde=JSON.parse(localStorage.getItem(APPKEY+"_onde")||"null");}catch(e){}
+  const fx=(onde&&onde.emp===id)?fichas.find(x=>x.id===onde.ficha):null;
+  atual=fichas.length?JSON.parse(JSON.stringify(fx||fichas[0])):null;
+  aba=atual?((fx&&onde.aba&&onde.aba!=="inicio"&&onde.aba!=="quinovo")?onde.aba:"ident"):"inicio";
+}
+/* EPI gravado como texto livre nas versões anteriores vira {nome, ca}.
+   "Protetor auricular — CA 12345" -> {nome:"Protetor auricular", ca:"12345"}  */
+function migrarIlum(){
+ let mudou=false;
+ (fichas||[]).forEach(f=>{
+  f.fisicos=f.fisicos||{};
+  ["ruido","calor","vibr","ilum","frio","umid"].forEach(k=>{ if(!Array.isArray(f.fisicos[k])){f.fisicos[k]=[];mudou=true;} });
+  if(!Array.isArray(f.ilum))f.ilum=[];
+  if(f.fisicos.ilum.length){
+   f.fisicos.ilum.forEach(m=>{
+    f.ilum.push({local:m.local||"",func:m.func||"",equip:m.equip||"",obs:m.obs||"",
+     epcs:(m.epcs||[]).slice(),epis:(m.epis||[]).slice(),fotos:(m.fotos||[]).slice(),
+     pts:[{onde:m.local||"",lux:m.valor||""}]});
+   });
+   f.fisicos.ilum=[];mudou=true;
+  }
+ });
+ if(mudou)lsSet(KEYF(),fichas);
+}
+function migrarEPIs(){
+ let mudou=false;
+ const fix=arr=>{ if(!Array.isArray(arr))return;
+  arr.forEach((e,i)=>{ if(typeof e==="string"||(e&&typeof e==="object"&&!Array.isArray(e.cas))){ arr[i]=epiObj(e); mudou=true; } }); };
+ (fichas||[]).forEach(f=>{
+  (f.riscos||[]).forEach(r=>fix(r.epis));
+  ["ruido","calor","vibr","frio","umid"].forEach(k=>(((f.fisicos||{})[k])||[]).forEach(m=>fix(m.epis)));
+  (f.ilum||[]).forEach(m=>fix(m.epis));
+  (f.quimicos||[]).forEach(q=>fix(q.epis));
+  (f.biologicos||[]).forEach(b=>fix(b.epis));
+  (f.acidente||[]).forEach(a=>fix(a.epis));
+ });
+ if(mudou)lsSet(KEYF(),fichas);
 }
 function reconciliar(){
   if(!(DADOS&&DADOS.setores&&fichas))return;
@@ -365,7 +422,7 @@ function reconciliar(){
 let atual=null;
 let aba="inicio";
 
-const ABAS=[["ident","Identificação"],["amb","Ambiente de trabalho"],["cond","Altura e confinado"],["nr24","NR-24 (empresa)"],["pae","PAE (unidade)"],["aft","Apontamentos AFT"],["riscos","Riscos (SGG)"],
+const ABAS=[["ident","Identificação"],["amb","Ambiente de trabalho"],["cond","Altura e confinado"],["nr24","NR-24 (empresa)"],["pae","PAE (unidade)"],["aft","Apontamentos AFT"],["achados","Achados de campo"],["riscos","Riscos (SGG)"],
  ["orient","Orientação técnica"],["plano","Plano de ação"],["ergo","Ergonomia/AEP"],["fisicos","Físicos"],["quimicos","Químicos"],["qui","Triagem química"],["quiuso","Produtos em uso"],
  ["biologicos","Biológicos"],["biosit","Biológicos por situação"],["acidente","Acidente/Ambiente"],["oitiva","Oitiva"],["fotos","Fotos"],
  ["aet","Gatilhos AET"],["ca","Tabela de CA"],["a14","Anexo 14 (escritório)"],["conf","Conferência"],["resumo","Resumo"],["parecer","Parecer"]];
@@ -410,21 +467,54 @@ function inp(path,label,opts){opts=opts||{};const seg=path.split(".");let o=atua
    No iPad/iPhone (Safari) o botão fica oculto, mas o microfone do próprio teclado
    continua disponível em qualquer campo. */
 let CAP_DIT=null,micOn=true;
+/* Quando o aparelho não tem ditado (Safari do iPhone/iPad, por exemplo), os
+   botões sumiam sem explicação e parecia defeito da ficha. Agora some o botão
+   e aparece uma linha dizendo o que usar no lugar.                            */
+function avisoMic(){
+ if(document.getElementById("micwarn"))return;
+ const t=document.getElementById("tabs"); if(!t||!t.parentNode)return;
+ const el=document.createElement("div"); el.id="micwarn";
+ el.style.cssText="background:#fff6e5;border-bottom:1px solid #d97706;color:#8a5a00;"+
+  "padding:8px 12px;font-size:12.5px;line-height:1.35";
+ el.innerHTML='Este aparelho não permite o ditado pelo app. <b>Use o microfone do próprio teclado</b> '+
+  '— ele funciona em qualquer campo de texto. <span style="text-decoration:underline" onclick="this.closest(\'#micwarn\').remove()">ok, entendi</span>';
+ t.parentNode.insertBefore(el,t.nextSibling);
+}
 (async()=>{try{CAP_DIT=await window.claude.use("dictation");}catch(e){CAP_DIT=null;}
  if(!CAP_DIT&&!(('webkitSpeechRecognition' in window)||('SpeechRecognition' in window))){micOn=false;
-   document.querySelectorAll('.mic').forEach(b=>b.style.display="none");}})();
+   document.querySelectorAll('.mic').forEach(b=>b.style.display="none");
+   try{avisoMic();}catch(e){} }})();
 let DIT_ATIVO=null;
 function ditarEl(el,btn){
   if(CAP_DIT){ return ditarCap(el,btn); }
   const SR=window.SpeechRecognition||window.webkitSpeechRecognition; if(!SR)return;
-  const r=new SR(); r.lang="pt-BR"; r.interimResults=false; r.continuous=false;
-  const old=btn.innerHTML; btn.classList.add("rec"); btn.innerHTML="● ouvindo…";
-  r.onresult=e=>{let txt="";for(let i=0;i<e.results.length;i++)txt+=e.results[i][0].transcript;
-    el.value=(el.value&&el.value.trim()?el.value.trim()+" ":"")+txt; el.dispatchEvent(new Event('input')); el.dispatchEvent(new Event('change'));};
-  r.onerror=()=>{};
-  r.onend=()=>{btn.classList.remove("rec"); btn.innerHTML=old;};
-  try{r.start();}catch(e){}
+  /* Ditado que NÃO para na primeira pausa: cada trecho falado é uma sessão curta e,
+     quando ela termina, outra começa sozinha, até você tocar em "parar". O texto
+     aparece enquanto você fala. Erro deixa de ser silencioso.                       */
+  if(SR_AT){const mesmo=(SR_AT.btn===btn);SR_AT.parar();if(mesmo)return;}
+  const old=btn.innerHTML; let base=(el.value||"").trim(); let ativo=true,r=null,mudos=0,erros=0;
+  const grava=()=>{el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}));};
+  const fim=()=>{btn.classList.remove("rec");btn.innerHTML=old;if(SR_AT===st)SR_AT=null;grava();};
+  const st={btn:btn,parar:()=>{ativo=false;try{if(r)r.stop();}catch(e){fim();}}};
+  const liga=()=>{
+   r=new SR(); r.lang="pt-BR"; r.interimResults=true; r.continuous=false; let ouviu=false;
+   r.onresult=e=>{let txt="",fechou=false;for(let i=0;i<e.results.length;i++){txt+=e.results[i][0].transcript;if(e.results[i].isFinal)fechou=true;}
+     txt=txt.replace(/\s+/g," ").trim(); if(txt){ouviu=true;mudos=0;erros=0;}
+     el.value=(base?base+" ":"")+txt; if(fechou)grava();};
+   r.onerror=e=>{const c=(e&&e.error)||"";
+     if(c==="no-speech"||c==="aborted")return;
+     if(c==="not-allowed"||c==="service-not-allowed"){ativo=false;toast("Microfone bloqueado. Libere a permissão do microfone para este app.");}
+     else if(c==="network"){ativo=false;toast("Ditado sem internet. Use o microfone do teclado ou anote e dite depois.");}
+     else if(c==="audio-capture"){ativo=false;toast("O aparelho não liberou o microfone. Feche outro app que esteja gravando.");}
+     else{erros++;if(erros>2){ativo=false;toast("O ditado falhou ("+c+"). Tente de novo.");}}};
+   r.onend=()=>{base=(el.value||"").trim(); if(!ouviu)mudos++;
+     if(ativo&&mudos>=2){ativo=false;toast("Ditado encerrado: sem fala por um tempo.");}
+     if(ativo){try{liga();}catch(e){fim();}} else fim();};
+   try{r.start();}catch(e){ativo=false;fim();}
+  };
+  SR_AT=st; btn.classList.add("rec"); btn.innerHTML="■ parar"; liga();
 }
+let SR_AT=null;
 function ditarCap(el,btn){
   if(DIT_ATIVO){ try{DIT_ATIVO.stop();}catch(e){} DIT_ATIVO=null; return; }
   const base=(el.value||"").trim(); const old=btn.innerHTML;
@@ -461,7 +551,7 @@ function attachMics(){
 function render(){
   const el=document.getElementById("app");
   if(!atual||aba==="inicio"){el.innerHTML=viewInicio();return;}
-  const V={ident:viewIdent,amb:viewAmbiente,cond:viewCondicionantes,nr24:viewNR24,pae:viewPAE,aft:viewAft,riscos:viewRiscos,plano:viewPlano,ergo:viewErgo,fisicos:viewFisicos,
+  const V={ident:viewIdent,amb:viewAmbiente,cond:viewCondicionantes,nr24:viewNR24,pae:viewPAE,aft:viewAft,achados:viewAchados,riscos:viewRiscos,plano:viewPlano,ergo:viewErgo,fisicos:viewFisicos,
    quimicos:viewQuimicos,biologicos:viewBio,acidente:viewAcid,oitiva:viewOitiva,fotos:viewFotos,aet:viewAet,
    orient:viewOrient,biosit:viewBioSit,a14:viewA14,qui:viewQui,quinovo:viewQuiNovo,quiuso:viewQuiUso,ca:viewCA,conf:viewConf,resumo:viewResumo,parecer:viewParecer};
   FOTOREG.length=0;
@@ -477,7 +567,8 @@ function bindCanvas(cv,getData,setData){const ctx=cv.getContext("2d");if(!ctx)re
  let drawing=false,last=null;const pos=e=>{const r=cv.getBoundingClientRect();return{x:e.clientX-r.left,y:e.clientY-r.top};};
  cv.onpointerdown=e=>{e.preventDefault();drawing=true;last=pos(e);try{cv.setPointerCapture(e.pointerId);}catch(_){}};
  cv.onpointermove=e=>{if(!drawing)return;e.preventDefault();const p=pos(e);ctx.beginPath();ctx.moveTo(last.x,last.y);ctx.lineTo(p.x,p.y);ctx.stroke();last=p;};
- const end=()=>{if(!drawing)return;drawing=false;try{setData(cv.toDataURL("image/png"));}catch(_){}};
+ const end=()=>{if(!drawing)return;drawing=false;try{setData(cv.toDataURL("image/png"));}catch(_){}
+  salvar(false);};   /* assinatura não dispara input: grava na hora, senão some ao fechar o app */
  cv.onpointerup=end;cv.onpointercancel=end;cv.onpointerleave=end;}
 function sigTarget(p){if(p==="nr24tmp")return nr24();if(p==="cond")return cond();if(p==="amb"){if(!atual.amb)atual.amb={};return atual.amb;}return (p===""||p==null)?atual:resolvePath(p);}
 function setupSigsG(){document.querySelectorAll("canvas.sigg").forEach(cv=>{const o=sigTarget(cv.dataset.sig);const fld=cv.dataset.field||"assinatura";if(!o)return;bindCanvas(cv,()=>o[fld],v=>{o[fld]=v;});});}
@@ -632,7 +723,11 @@ function rsetq(i,k,v){atual.riscos[i].quant[k]=v;}
 function fld(lbl,val,fn,ph){const w=document.createElement("div");w.innerHTML='<label>'+lbl+'</label>';
  const el=document.createElement("input");el.value=val||"";if(ph)el.placeholder=ph;el.oninput=e=>fn(e.target.value);w.appendChild(el);return w;}
 function sel(lbl,val,opts,fn){const w=document.createElement("div");w.innerHTML='<label>'+lbl+'</label>';
- const s=document.createElement("select");opts.forEach(o=>{const v=(typeof o==="object")?o.v:o,t=(typeof o==="object")?o.t:o;
+ const s=document.createElement("select");
+ /* opcao vazia para o campo poder ser limpo depois de escolhido */
+ const temVazia=opts.some(o=>((typeof o==="object")?o.v:o)==="");
+ if(!temVazia)opts=[{v:"",t:"—"}].concat(opts);
+ opts.forEach(o=>{const v=(typeof o==="object")?o.v:o,t=(typeof o==="object")?o.t:o;
  const op=document.createElement("option");op.value=v;op.textContent=t;if(v==(val||""))op.selected=true;s.appendChild(op);});s.onchange=e=>fn(e.target.value);w.appendChild(s);return w;}
 function lst(lbl,arr,ph,listId){const w=document.createElement("div");w.innerHTML='<label>'+lbl+'</label>';const box=document.createElement("div");
  function dr(){box.innerHTML="";arr.forEach((v,i)=>{const l=document.createElement("div");l.className="listed";l.innerHTML='<span>'+esc(v)+'</span>';
@@ -650,7 +745,123 @@ function lstCA(arr,listId){const w=document.createElement("div");const box=docum
    row.appendChild(n);row.appendChild(c);row.appendChild(ab);box.appendChild(row);setTimeout(attachMics,0);}
  dr();w.appendChild(box);return w;}
 function resolvePath(p){const parts=p.split(".");let o=atual;for(const k of parts){if(o==null)return null;o=o[k];}return o;}
-function hydrateLists(){document.querySelectorAll(".lst-slot").forEach(slot=>{const o=resolvePath(slot.dataset.p);if(!o)return;const t=slot.dataset.t;slot.innerHTML="";
+function maqLista(){
+ const a=atual.ambiente=atual.ambiente||{};
+ if(!Array.isArray(a.maqs)){
+  /* migra o texto separado por virgula que existia antes */
+  a.maqs=String(a.maquinas||"").split(/[;,\n]+/).map(x=>x.trim()).filter(Boolean).map(x=>({nome:x,qtd:""}));
+ }
+ const w=document.createElement("div");
+ function dr(){
+  w.innerHTML="";
+  a.maqs.forEach((m,i)=>{
+   const row=document.createElement("div"); row.className="addrow"; row.style.marginBottom="5px";
+   const ni=document.createElement("input"); ni.placeholder="equipamento (ex.: freezer Brastemp)";
+   ni.value=m.nome||""; ni.oninput=e=>{m.nome=e.target.value;salvar(false);};
+   const qi=document.createElement("input"); qi.placeholder="qtd"; qi.inputMode="numeric";
+   qi.dataset.notb="1"; qi.style.maxWidth="78px"; qi.value=m.qtd||"";
+   qi.oninput=e=>{m.qtd=e.target.value.replace(/\D/g,"").slice(0,4);salvar(false);};
+   const xb=document.createElement("button"); xb.type="button"; xb.className="btn del";
+   xb.textContent="×"; xb.style.minHeight="40px";
+   xb.onclick=()=>{a.maqs.splice(i,1);salvar(false);dr();setTimeout(attachTools,0);};
+   row.appendChild(ni); row.appendChild(qi); row.appendChild(xb); w.appendChild(row);
+  });
+  const mais=document.createElement("button"); mais.type="button"; mais.className="btn ghost";
+  mais.textContent="+ equipamento"; mais.style.minHeight="40px";
+  mais.onclick=()=>{a.maqs.push({nome:"",qtd:""});salvar(false);dr();setTimeout(attachTools,0);
+   const ins=w.querySelectorAll("input"); if(ins.length>1)ins[ins.length-3].focus();};
+  w.appendChild(mais);
+ }
+ dr(); return w;
+}
+function achados(){const v=lsGet(APPKEY+"_ach_"+(EMPID||"x"),null);return Array.isArray(v)?v:[];}
+function achadosSet(a){lsSet(APPKEY+"_ach_"+(EMPID||"x"),a);}
+const ACH_ENC=["Resolver de imediato","Curto prazo","Não resolvido — tratar no PGR"];
+const ACH_SIT=["Apenas relatado","Resolvido durante a visita"];
+function viewAchados(){
+ return '<div class="card"><h2>Achados de campo</h2>'+
+  '<div class="aft"><div class="t">Fora do PGR</div>'+
+  '<p class="muted" style="margin:0;font-size:12.5px;color:#5a4300">Registro livre do que foi observado e não se enquadra num risco do inventário. '+
+  'Gera relatório próprio ao empregador, para tratativa imediata. <strong>Não entra no PGR nem no plano de ação.</strong></p></div>'+
+  '<p class="hint">Vale para a unidade inteira. O setor é opcional — muita coisa não é de setor nenhum.</p>'+
+  '<div class="ach-slot"></div></div>';
+}
+function achLista(){
+ const arr=achados();
+ const w=document.createElement("div");
+ const grava=()=>achadosSet(arr);
+ function dr(){
+  w.innerHTML="";
+  if(!arr.length){const p=document.createElement("p");p.className="muted";p.textContent="Nenhum achado registrado.";w.appendChild(p);}
+  arr.forEach((it,i)=>{
+   const r=document.createElement("div"); r.className="row";
+   const top=document.createElement("div"); top.className="top";
+   const t=document.createElement("span"); t.className="ttl"; t.textContent="Achado "+(i+1);
+   const del=document.createElement("button"); del.className="btn del"; del.textContent="remover";
+   del.onclick=()=>{arr.splice(i,1);grava();dr();setTimeout(attachTools,0);};
+   top.appendChild(t); top.appendChild(del); r.appendChild(top);
+   const cmp=(lbl,k,tag,ph)=>{
+    const l=document.createElement("label"); l.textContent=lbl; r.appendChild(l);
+    const e=document.createElement(tag); if(ph)e.placeholder=ph;
+    e.value=it[k]||""; e.oninput=ev=>{it[k]=ev.target.value;grava();};
+    r.appendChild(e); return e;
+   };
+   cmp("O que foi observado","texto","textarea","descreva livremente");
+   cmp("Onde","local","input","ex.: corredor da doca, escada do mezanino");
+   const ls=document.createElement("label"); ls.textContent="Setor (opcional)"; r.appendChild(ls);
+   const sel=document.createElement("select"); sel.dataset.notb="1";
+   const o0=document.createElement("option"); o0.value=""; o0.textContent="— não se aplica a um setor —"; sel.appendChild(o0);
+   (fichas||[]).map(f=>(f.ident||{}).setor).filter(Boolean).forEach(nm=>{
+    const o=document.createElement("option");o.value=nm;o.textContent=nm;if(it.setor===nm)o.selected=true;sel.appendChild(o);});
+   sel.onchange=e=>{it.setor=e.target.value;grava();};
+   r.appendChild(sel);
+   const grupo=(lbl,k,ops)=>{
+    const l=document.createElement("label"); l.textContent=lbl; r.appendChild(l);
+    const d=document.createElement("div"); d.className="chk";
+    ops.forEach(o=>{const b=document.createElement("button");b.type="button";
+     b.className=(it[k]===o?"on ":"")+"NA"; b.textContent=o;
+     b.onclick=()=>{it[k]=(it[k]===o?"":o);grava();dr();setTimeout(attachTools,0);};
+     d.appendChild(b);});
+    r.appendChild(d);
+   };
+   grupo("Encaminhamento","enc",ACH_ENC);
+   if(it.enc===ACH_ENC[2]){
+    const av=document.createElement("p"); av.className="hint";
+    av.style.cssText="margin:-2px 0 6px;color:#8a5a00";
+    av.textContent="Marcado para virar risco do PGR. O risco em si a gente identifica depois, fora de campo — aqui basta deixar marcado e, se souber, indicar o setor.";
+    r.appendChild(av);
+   }
+   grupo("Situação","sit",ACH_SIT);
+   cmp("Base normativa (opcional)","base","input","ex.: NR-12, item 12.5");
+   const lf=document.createElement("label"); lf.textContent="Fotos"; r.appendChild(lf);
+   it.fotos=Array.isArray(it.fotos)?it.fotos:[];
+   const gal=document.createElement("div");
+   it.fotos.forEach((fp,fi)=>{
+    const d=document.createElement("div"); d.style.cssText="display:inline-block;margin:4px 4px 0 0;position:relative";
+    const img=document.createElement("img"); img.src=(typeof fp==="object"?fp.src:fp)||"";
+    img.style.cssText="max-width:92px;max-height:92px;border-radius:6px;border:1px solid var(--linha)";
+    const x=document.createElement("button"); x.className="btn del"; x.textContent="×";
+    x.style.cssText="position:absolute;top:2px;right:2px;padding:0 6px";
+    x.onclick=()=>{it.fotos.splice(fi,1);grava();dr();setTimeout(attachTools,0);};
+    d.appendChild(img); d.appendChild(x); gal.appendChild(d);
+   });
+   r.appendChild(gal);
+   const addf=document.createElement("button"); addf.type="button"; addf.className="btn add";
+   addf.textContent="+ Foto"; addf.style.minHeight="42px";
+   addf.onclick=()=>pickPhoto(d=>{it.fotos.push({src:d});grava();dr();setTimeout(attachTools,0);});
+   r.appendChild(addf);
+   w.appendChild(r);
+  });
+  const mais=document.createElement("button"); mais.type="button"; mais.className="btn add";
+  mais.textContent="+ Achado"; mais.style.minHeight="44px";
+  mais.onclick=()=>{arr.push({texto:"",local:"",setor:"",enc:"",sit:"",base:"",fotos:[]});grava();dr();setTimeout(attachTools,0);};
+  w.appendChild(mais);
+ }
+ dr(); return w;
+}
+function hydrateLists(){document.querySelectorAll(".ach-slot").forEach(slot=>{slot.innerHTML="";slot.appendChild(achLista());});
+ document.querySelectorAll(".maq-slot").forEach(slot=>{slot.innerHTML="";slot.appendChild(maqLista());});
+ document.querySelectorAll(".lst-slot").forEach(slot=>{const o=resolvePath(slot.dataset.p);if(!o)return;const t=slot.dataset.t;slot.innerHTML="";
   if(t==="epc"){if(!o.epcs)o.epcs=[];slot.appendChild(epiPicker(o.epcs,"epc"));}
   else{if(!o.epis)o.epis=[];slot.appendChild(epiPicker(o.epis,"epi"));}});
  document.querySelectorAll(".foto-slot").forEach(slot=>{const o=sigTarget(slot.dataset.p);if(!o)return;const fld=slot.dataset.fld||"fotos";if(!o[fld])o[fld]=[];slot.innerHTML="";
@@ -662,7 +873,7 @@ function hydrateLists(){document.querySelectorAll(".lst-slot").forEach(slot=>{co
     r.style.cssText="position:absolute;bottom:2px;left:2px;padding:0 6px;min-height:26px;font-size:11px;opacity:.95";
     r.onclick=()=>abrirMasc(p);
     d.appendChild(img);d.appendChild(b);d.appendChild(r);slot.appendChild(d);});
-  const add=document.createElement("button");add.className="btn add noprint";add.style.width="auto";add.textContent="📷 Foto";add.onclick=()=>{pickPhoto(dd=>{o[fld].push({src:dd});render();});};slot.appendChild(add);});}
+  const add=document.createElement("button");add.className="btn add noprint";add.style.width="auto";add.textContent="📷 Foto";add.onclick=()=>{pickPhoto(dd=>{o[fld].push({src:dd});salvar(false);render();});};slot.appendChild(add);});}
 function fldL(lbl,val,fn,listId,ph){const w=document.createElement("div");w.innerHTML='<label>'+lbl+'</label>';
  const el=document.createElement("input");el.value=val||"";if(ph)el.placeholder=ph;if(listId)el.setAttribute("list",listId);el.oninput=e=>fn(e.target.value);w.appendChild(el);return w;}
 function SETORES(){return (DADOS&&DADOS.setores)?DADOS.setores.map(s=>s.setor):[];}
@@ -675,7 +886,7 @@ function funcHTML(lbl,val,onCh,onFree){
  if(!hasRoster())return '<label>'+lbl+'</label><input value="'+esc(val||"")+'" oninput="'+onFree+'">';
  const known=atual.funcionarios.some(f=>f.nome===val);
  return '<label>'+lbl+'</label><select onchange="'+onCh+'">'+funcOptions(val||"")+'</select>'+
-  ((val&&!known)?'<input value="'+esc(val)+'" oninput="'+onFree+'" placeholder="nome (não cadastrado)" style="margin-top:4px">':'')+
+  (!known?'<input value="'+esc(val||"")+'" oninput="'+onFree+'" placeholder="nome do funcionário (não cadastrado)" style="margin-top:4px">':'')+
   funcInfo(val);
 }
 function funcSelNode(getV,setV){const w=document.createElement("div");
@@ -746,8 +957,13 @@ function formRisco(r,i){
  ge.appendChild(sel("Eficácia EPI",r.eficacia_epi,["","Eficaz","Não eficaz","Não aplicável"],v=>rset(i,"eficacia_epi",v)));
  ge.appendChild(sel("Eficácia EPC",r.eficacia_epc,["","Eficaz","Não eficaz","Não aplicável"],v=>rset(i,"eficacia_epc",v)));
  f.appendChild(ge);
- f.appendChild(lst("EPIs utilizados (nome — CA)",r.epis,"ex.: Protetor auricular — CA 12345","epilist"));
- f.appendChild(lst("EPCs utilizados",r.epcs,'ex.: exaustor / "Não existe EPC"',"epclist"));
+ /* mesmo seletor usado nas demais abas: grava {nome, CA} em campo próprio.
+    Antes aqui era texto livre, e por isso o CA digitado junto do nome nunca
+    chegava à exportação nem à conferência.                                  */
+ const lbE=document.createElement("label");lbE.textContent="EPIs utilizados (nome + CA)";f.appendChild(lbE);
+ f.appendChild(epiPicker(r.epis,"epi"));
+ const lbC=document.createElement("label");lbC.textContent="EPCs utilizados";f.appendChild(lbC);
+ f.appendChild(epiPicker(r.epcs,"epc"));
  f.appendChild(lst("Medidas recomendadas",r.medidas,"uma por vez"));
  f.appendChild(fld("Observações",r.observacoes,v=>rset(i,"observacoes",v)));
  const pv=document.createElement("div");pv.className="quantbox";pv.innerHTML='<label style="margin-top:0"><b>Previdenciário</b></label>';
@@ -764,10 +980,45 @@ function formRisco(r,i){
 }
 
 /* ergonomia (AEP) e acidente — checklist C/NC/NA 5x5 */
-function viewErgo(){let idx=0,html='<div class="card"><h2>Ergonomia — AEP (NR-17)</h2><p class="hint">Marque C / NC / N.A. Para NC, informe Severidade e Probabilidade (AIHA 2); o nível é automático.</p>'+
+function viewErgo(){let idx=0,html='<div class="card"><h2>Ergonomia — AEP (NR-17)</h2><p class="hint">Marque C / NC / N.A. Para NC, informe Severidade e Probabilidade (AIHA 2); o nível é automático. Para desmarcar, toque de novo no botão que está aceso.</p>'+
  funcHTML("Funcionário avaliado",atual.ergoFunc,"setErgoFunc(this.value)","setErgoFuncFree(this.value)");
  ERGO.forEach(g=>{html+='<details open><summary>'+g[0]+'</summary><div class="inner">';g[1].forEach(it=>{html+=itemRisco("ergo",idx,it,true);idx++;});html+='</div></details>';});
- return html+'<label>Fotos</label><div class="foto-slot" data-p="" data-fld="ergoFotos"></div>'+sigHTML("","ergoAssinatura")+'</div>';}
+ return html+blocoIlum()+'<label>Fotos</label><div class="foto-slot" data-p="" data-fld="ergoFotos"></div>'+sigHTML("","ergoAssinatura")+'</div>';}
+/* Iluminância: agente ergonômico. Um posto, vários pontos, média simples dos pontos.
+   Cargo/GHE, atividade e data vêm da identificação da ficha — não se redigita aqui.
+   Malha da NHO 11 fica para a avaliação detalhada (AET), não para a preliminar.      */
+function blocoIlum(){
+ const arr=(atual.ilum=atual.ilum||[]);
+ const rows=arr.map((o,i)=>{
+  const pts=(o.pts=o.pts||[]);
+  const vals=pts.map(p=>parseFloat(String(p.lux||"").replace(",","."))).filter(v=>!isNaN(v));
+  const media=vals.length?(Math.round(vals.reduce((a,b)=>a+b,0)/vals.length*10)/10):null;
+  const linhas=pts.map((p,j)=>'<div class="grid3" style="align-items:end">'+
+    '<div><label>Ponto '+(j+1)+' — onde</label><input value="'+esc(p.onde||"")+'" oninput="setIlumPt('+i+','+j+',\'onde\',this.value)" placeholder="ex.: bancada, sobre a pia, mesa 2"></div>'+
+    '<div><label>Lux</label><input inputmode="numeric" data-nomic="1" value="'+esc(p.lux||"")+'" oninput="setIlumPt('+i+','+j+',\'lux\',this.value)"></div>'+
+    '<div><button class="btn del" onclick="delIlumPt('+i+','+j+')">remover ponto</button></div></div>').join("");
+  return '<div class="row"><div class="top"><span class="ttl">Posto '+(i+1)+'</span><button class="btn del" onclick="delIlum('+i+')">remover posto</button></div>'+
+   '<label>Posto / local avaliado</label><input value="'+esc(o.local||"")+'" oninput="setIlum('+i+',\'local\',this.value)" placeholder="ex.: bancada de pré-preparo">'+
+   funcHTML("Funcionário avaliado",o.func,"funcIlum("+i+",this.value)","setIlum("+i+",'func',this.value)")+
+   '<p class="hint" style="margin:6px 0">Cargo/GHE: '+esc(atual.ident.ghe||"—")+' · Data: '+esc(isoParaBR(atual.ident.data||hoje()))+' (vêm da identificação da ficha)</p>'+
+   '<label>Equipamento</label><select onchange="setIlum('+i+',\'equip\',this.value)"><option value=""></option>'+EQUIP.ilum.map(e=>'<option '+(o.equip===e?"selected":"")+'>'+esc(e)+'</option>').join("")+'</select>'+
+   (linhas||'<p class="muted">Nenhum ponto medido.</p>')+
+   '<button class="btn add" onclick="addIlumPt('+i+')">+ Ponto</button>'+
+   (media!==null?('<p style="margin:8px 0 0">Média dos '+vals.length+' ponto(s): <b>'+media+' lux</b></p>'):"")+
+   '<label>Observações</label><textarea oninput="setIlum('+i+',\'obs\',this.value)" placeholder="ex.: luminária queimada sobre a bancada; medição com iluminação artificial e natural">'+esc(o.obs||"")+'</textarea>'+
+   '<label>Fotos</label><div class="foto-slot" data-p="ilum.'+i+'"></div>'+
+   '</div>';
+ }).join("");
+ return '<details '+(arr.length?"open":"")+'><summary>Iluminância <span class="pill">'+arr.length+'</span></summary><div class="inner">'+
+  '<p class="hint">Agente ergonômico. Um posto pode ter vários pontos; o resultado é a <b>média simples</b> dos pontos. A malha da NHO 11 fica para a avaliação detalhada (AET).</p>'+
+  (rows||'<p class="muted">Nenhum posto.</p>')+'<button class="btn add" onclick="addIlum()">+ Adicionar posto</button></div></details>';}
+function addIlum(){(atual.ilum=atual.ilum||[]).push({local:"",func:"",equip:(EQUIP.ilum[0]||""),obs:"",epcs:[],epis:[],fotos:[],pts:[{onde:"",lux:""}]});render();}
+function delIlum(i){atual.ilum.splice(i,1);render();}
+function setIlum(i,k,v){atual.ilum[i][k]=v;}
+function funcIlum(i,v){atual.ilum[i].func=(v==="__outro__"?"":v);render();}
+function addIlumPt(i){(atual.ilum[i].pts=atual.ilum[i].pts||[]).push({onde:"",lux:""});render();}
+function delIlumPt(i,j){atual.ilum[i].pts.splice(j,1);render();}
+function setIlumPt(i,j,k,v){atual.ilum[i].pts[j][k]=v;if(k==="lux")render();}
 function setErgoFunc(v){atual.ergoFunc=(v==="__outro__"?"":v);render();}
 function setErgoFuncFree(v){atual.ergoFunc=v;}
 function viewAcid(){let html='<div class="card"><h2>Riscos de acidente e ambiente</h2><p class="hint">Inspeção observacional. Marque C / NC / N.A. e classifique as NC.</p>'+
@@ -792,11 +1043,63 @@ function setS(mod,i,s){atual[mod][i].s=(atual[mod][i].s===s?"":s);render();}
 function setRisco(mod,i,k,v){atual[mod][i][k]=v;render();}
 
 /* físicos */
-function viewFisicos(){return '<div class="card"><h2>Agentes físicos</h2><p class="hint">Ruído, calor, vibração e iluminância. Dosimetria e calor têm resultado posterior — anote o contexto agora.</p>'+
- blocoFis("ruido","Ruído","ruido")+blocoFis("calor","Calor (IBUTG)","calor")+blocoFis("vibr","Vibração","vibr")+blocoFis("ilum","Iluminância","ilum")+'</div>';}
+function viewFisicos(){return '<div class="card"><h2>Agentes físicos</h2><p class="hint">Ruído, calor e vibração têm resultado posterior — anote o contexto agora. Frio e umidade são qualitativos (Anexos 9 e 10 da NR-15): não há limite de tolerância a medir, o que se registra é a situação constatada. Iluminância ficou na aba Ergonomia/AEP.</p>'+
+ blocoFis("ruido","Ruído","ruido")+blocoFis("calor","Calor (IBUTG)","calor")+blocoFis("vibr","Vibração","vibr")+
+ blocoQual("frio","Frio (qualitativo)")+blocoQual("umid","Umidade (qualitativo)")+'</div>';}
+function blocoQual(key,titulo){const arr=(atual.fisicos[key]=atual.fisicos[key]||[]);
+ const ph=key==="frio"?"ex.: câmara fria, antecâmara, ambiente climatizado para conservação":"ex.: lavagem de piso, pia, área permanentemente molhada";
+ const sit=key==="frio"?"ex.: permanece na câmara fria para separar mercadoria, várias entradas ao dia":"ex.: trabalha com os pés em piso molhado durante toda a jornada";
+ const rows=arr.map((m,i)=>'<div class="row"><div class="top"><span class="ttl">Situação '+(i+1)+'</span><button class="btn del" onclick="delFis(\''+key+'\','+i+')">remover</button></div>'+
+  '<label>Local / posto</label><input value="'+esc(m.local)+'" oninput="setFis(\''+key+'\','+i+',\'local\',this.value)">'+
+  funcHTML("Funcionário avaliado",m.func,"funcFis('"+key+"',"+i+",this.value)","setFis('"+key+"',"+i+",'func',this.value)")+
+  '<label>Situação constatada</label><textarea oninput="setFis(\''+key+'\','+i+',\'situacao\',this.value)" placeholder="'+sit+'">'+esc(m.situacao||"")+'</textarea>'+
+  '<label>Fonte geradora</label><input value="'+esc(m.fonte)+'" oninput="setFis(\''+key+'\','+i+',\'fonte\',this.value)" placeholder="'+ph+'">'+
+  '<label>Tempo de exposição</label><select onchange="setFis(\''+key+'\','+i+',\'tempo\',this.value)"><option value=""></option>'+TEMPO.map(t=>'<option '+(m.tempo===t?"selected":"")+'>'+t+'</option>').join("")+'</select>'+
+  '<label>EPC presente (adicione quantos houver)</label><div class="lst-slot" data-t="epc" data-p="fisicos.'+key+'.'+i+'"></div>'+
+  '<label>EPI utilizado (nome + CA)</label><div class="lst-slot" data-t="epi" data-p="fisicos.'+key+'.'+i+'"></div>'+
+  '<label>Observações</label><textarea oninput="setFis(\''+key+'\','+i+',\'obs\',this.value)">'+esc(m.obs)+'</textarea>'+
+  '<label>Fotos</label><div class="foto-slot" data-p="fisicos.'+key+'.'+i+'"></div>'+
+  sigHTML("fisicos."+key+"."+i)+'</div>').join("");
+ return '<details '+(arr.length?"open":"")+'><summary>'+titulo+' <span class="pill">'+arr.length+'</span></summary><div class="inner">'+
+  (rows||'<p class="muted">Nenhuma situação.</p>')+'<button class="btn add" onclick="addQual(\''+key+'\')">+ Adicionar situação</button></div></details>';}
+function addQual(key){(atual.fisicos[key]=atual.fisicos[key]||[]).push({local:"",func:"",situacao:"",fonte:"",tempo:"Habitual/Permanente",epcs:[],epis:[],obs:""});render();}
 function blocoFis(key,titulo,kind){const arr=atual.fisicos[key];const rows=arr.map((m,i)=>fisRow(key,i,m,kind)).join("");
  return '<details '+(arr.length?"open":"")+'><summary>'+titulo+' <span class="pill">'+arr.length+'</span></summary><div class="inner">'+
+  (kind==="calor"?resumoCalor():"")+
   (rows||'<p class="muted">Nenhum ponto.</p>')+'<button class="btn add" onclick="addFis(\''+key+'\')">+ Adicionar ponto</button></div></details>';}
+function setMinCalor(i,v){atual.fisicos.calor[i].min=v;render();}
+function resumoCalor(){
+ const pts=atual.fisicos.calor||[];
+ if(!pts.length)return "";
+ const grupos={};
+ pts.forEach(p=>{const k=(p.func||"(sem funcionário)");(grupos[k]=grupos[k]||[]).push(p);});
+ let h='<div class="card" style="margin:0 0 10px">'+
+  '<p class="hint" style="margin:0 0 6px">Ciclo da NHO 06: os pontos de um mesmo trabalhador somam <b>60 minutos</b>. O IBUTG médio é ponderado pelo tempo de cada ponto.</p>';
+ Object.keys(grupos).forEach(k=>{
+  const g=grupos[k];
+  let som=0,somaOk=true,num=0,den=0,todos=true,somaTaxa=0,temTaxa=true;
+  g.forEach(p=>{
+   const t=parseFloat(String(p.min||"").replace(",","."));
+   const v=parseFloat(String(p.valor||"").replace(",","."));
+   const w=parseFloat(String(p.taxa||"").replace(",","."));
+   if(isNaN(t)){somaOk=false;}else{som+=t;}
+   if(isNaN(t)||isNaN(v)){todos=false;}else{num+=v*t;den+=t;}
+   if(isNaN(t)||isNaN(w)){temTaxa=false;}else{somaTaxa+=w*t;}
+  });
+  const falta=Math.round((60-som)*10)/10;
+  let aviso="";
+  if(!somaOk)aviso='<span class="nivel n-x">informe os minutos de todos os pontos</span>';
+  else if(Math.abs(som-60)>0.5)aviso='<span class="nivel '+(som>60?"n-Elevado":"n-Moderado")+'">soma '+(Math.round(som*10)/10)+' min — '+(falta>0?("faltam "+falta):("passou "+(-falta)))+' min para fechar 60</span>';
+  else aviso='<span class="nivel n-Irrelevante">60 min fechados</span>';
+  h+='<div style="margin:6px 0"><b>'+esc(k)+'</b> — '+g.length+' ponto(s) · '+aviso;
+  if(todos&&den>0){
+   h+='<div style="margin-top:4px">IBUTG médio ponderado: <b>'+(Math.round(num/den*100)/100).toFixed(2)+' °C</b>';
+   if(temTaxa&&den>0)h+=' · Taxa metabólica média ponderada: <b>'+Math.round(somaTaxa/den)+' W</b>';
+   h+='</div>';
+  }
+  h+='</div>';
+ });
+ return h+'</div>';}
 function fisRow(key,i,m,kind){
  let equip=kind==="ruido"?EQUIP.ruido_dos.concat(EQUIP.ruido_dec):kind==="calor"?EQUIP.calor:kind==="vibr"?EQUIP.vibr:EQUIP.ilum;
  const unid=kind==="ruido"?"dose(%) / dB(A)":kind==="calor"?"IBUTG °C":kind==="vibr"?"m/s² (aren/VDVR)":"lux";
@@ -810,6 +1113,8 @@ function fisRow(key,i,m,kind){
   (tipoRuido||'<div><label>Atividade no momento</label><input value="'+esc(m.atividade)+'" oninput="setFis(\''+key+'\','+i+',\'atividade\',this.value)"></div>')+'</div>'+
   '<div class="grid2"><div><label>Resultado ('+unid+')</label><input value="'+esc(m.valor)+'" oninput="setFis(\''+key+'\','+i+',\'valor\',this.value)" '+(posterior?'placeholder="posterior (laboratório/cálculo)"':'')+'></div>'+
   '<div><label>Tempo de exposição</label><select onchange="setFis(\''+key+'\','+i+',\'tempo\',this.value)"><option value=""></option>'+TEMPO.map(t=>'<option '+(m.tempo===t?"selected":"")+'>'+t+'</option>').join("")+'</select></div></div>'+
+  (kind==="calor"?('<div class="grid2"><div><label>Tempo neste ponto (min)</label><input inputmode="numeric" data-nomic="1" value="'+esc(m.min||"")+'" oninput="setMinCalor('+i+',this.value)" placeholder="ex.: 25"></div>'+
+   '<div><label>Taxa metabólica (W) — opcional</label><input inputmode="numeric" data-nomic="1" value="'+esc(m.taxa||"")+'" oninput="setFis(\''+key+'\','+i+',\'taxa\',this.value)" placeholder="do aparelho"></div></div>'):"")+
   (kind==="ruido"?'<label>Atividade no momento</label><input value="'+esc(m.atividade)+'" oninput="setFis(\''+key+'\','+i+',\'atividade\',this.value)">':"")+
   '<label>Fonte geradora</label><input value="'+esc(m.fonte)+'" oninput="setFis(\''+key+'\','+i+',\'fonte\',this.value)" placeholder="'+fontePh+'">'+
   '<label>EPC presente (adicione quantos houver)</label><div class="lst-slot" data-t="epc" data-p="fisicos.'+key+'.'+i+'"></div>'+
@@ -817,7 +1122,7 @@ function fisRow(key,i,m,kind){
   '<label>Observações</label><textarea oninput="setFis(\''+key+'\','+i+',\'obs\',this.value)">'+esc(m.obs)+'</textarea>'+
   '<label>Fotos</label><div class="foto-slot" data-p="fisicos.'+key+'.'+i+'"></div>'+
   sigHTML("fisicos."+key+"."+i)+'</div>';}
-function addFis(key){atual.fisicos[key].push({local:"",equip:"",tipo:key==="ruido"?"Dosimetria (dose %)":"",atividade:"",valor:"",tempo:"",func:"",fonte:"",epcs:[],epis:[],obs:""});render();}
+function addFis(key){atual.fisicos[key].push({local:"",equip:"",tipo:key==="ruido"?"Dosimetria (dose %)":"",atividade:"",valor:"",tempo:"",min:"",taxa:"",func:"",fonte:"",epcs:[],epis:[],obs:""});render();}
 function delFis(key,i){atual.fisicos[key].splice(i,1);render();}
 function setFis(key,i,k,v){atual.fisicos[key][i][k]=v;}
 function funcFis(key,i,v){if(v==="__outro__"){atual.fisicos[key][i].func="";}else atual.fisicos[key][i].func=v;render();}
@@ -885,16 +1190,50 @@ function setupSigs(){document.querySelectorAll("canvas.sig").forEach(cv=>{const 
  let drawing=false,last=null;const pos=e=>{const r=cv.getBoundingClientRect();return{x:e.clientX-r.left,y:e.clientY-r.top};};
  cv.onpointerdown=e=>{e.preventDefault();drawing=true;last=pos(e);try{cv.setPointerCapture(e.pointerId);}catch(_){}};
  cv.onpointermove=e=>{if(!drawing)return;e.preventDefault();const p=pos(e);ctx.beginPath();ctx.moveTo(last.x,last.y);ctx.lineTo(p.x,p.y);ctx.stroke();last=p;};
- const end=()=>{if(!drawing)return;drawing=false;try{atual.oitiva[i].assinatura=cv.toDataURL("image/png");}catch(_){}};
+ const end=()=>{if(!drawing)return;drawing=false;try{atual.oitiva[i].assinatura=cv.toDataURL("image/png");}catch(_){}
+  salvar(false);};   /* idem: a assinatura da oitiva precisa ir ao disco no momento em que é feita */
  cv.onpointerup=end;cv.onpointercancel=end;cv.onpointerleave=end;});}
 function limparSig(i){atual.oitiva[i].assinatura="";render();}
 
 /* fotos */
-function pickPhoto(cb){const inp=document.createElement("input");inp.type="file";inp.accept="image/*";inp.setAttribute("capture","environment");
- inp.onchange=()=>{const f=inp.files&&inp.files[0];if(!f)return;const r=new FileReader();
-  r.onload=()=>{const img=new Image();img.onload=()=>{const max=1600;let w=img.width,h=img.height;const sc=Math.min(1,max/Math.max(w,h));
-   const c=document.createElement("canvas");c.width=Math.round(w*sc)||1;c.height=Math.round(h*sc)||1;c.getContext("2d").drawImage(img,0,0,c.width,c.height);
-   try{cb(c.toDataURL("image/jpeg",0.6));}catch(e){cb(r.result);}};img.onerror=()=>cb(r.result);img.src=r.result;};r.readAsDataURL(f);};inp.click();}
+/* Foto: os acionadores ficam PRESOS à página (antes eram criados soltos e o Android
+   podia descartá-los com a câmera aberta — a foto tirada não voltava). Dois caminhos:
+   Câmera e Galeria (esta aceita várias de uma vez). A imagem é reduzida direto do
+   arquivo, sem passar pela cópia inteira em texto, que era o que estourava a memória. */
+let PH_CB=null;
+function phInputs(){
+ if(document.getElementById("phcam"))return;
+ const mk=(id,cap,mult)=>{const i=document.createElement("input");i.type="file";i.accept="image/*";i.id=id;
+  if(cap)i.setAttribute("capture","environment"); if(mult)i.multiple=true;
+  i.style.cssText="position:fixed;left:-9999px;top:0;opacity:0;width:1px;height:1px";
+  i.addEventListener("change",()=>{const fs=Array.from(i.files||[]);try{i.value="";}catch(e){} phProcessar(fs);});
+  document.body.appendChild(i);};
+ mk("phcam",true,false); mk("phgal",false,true);
+}
+function pickPhoto(cb){PH_CB=cb;phInputs();
+ try{localStorage.setItem(APPKEY+"_onde",JSON.stringify({emp:EMPID,ficha:atual&&atual.id,aba:aba}));}catch(e){}
+ const d=document.getElementById("phdlg"); if(d&&d.showModal)d.showModal(); else phAbrir("cam");}
+function phAbrir(q){const d=document.getElementById("phdlg");try{if(d&&d.open)d.close();}catch(e){}
+ const i=document.getElementById(q==="gal"?"phgal":"phcam"); if(i)i.click();}
+function phReduzir(file){return new Promise(res=>{let url="";try{url=URL.createObjectURL(file);}catch(e){res(null);return;}
+ const img=new Image();
+ img.onload=()=>{let d=null;try{const max=1600;const sc=Math.min(1,max/Math.max(img.width,img.height));
+   const c=document.createElement("canvas");c.width=Math.round(img.width*sc)||1;c.height=Math.round(img.height*sc)||1;
+   c.getContext("2d").drawImage(img,0,0,c.width,c.height);d=c.toDataURL("image/jpeg",0.6);c.width=1;c.height=1;}catch(e){d=null;}
+  try{URL.revokeObjectURL(url);}catch(e){} res(d);};
+ img.onerror=()=>{try{URL.revokeObjectURL(url);}catch(e){} res(null);};
+ img.src=url;});}
+async function phProcessar(fs){
+ const cb=PH_CB; if(!cb)return;
+ if(!fs.length){toast("Nenhuma foto recebida. Toque de novo, ou use Galeria.");return;}
+ let ok=0,ruim=0;
+ for(const f of fs){const d=await phReduzir(f); if(d){try{cb(d);ok++;}catch(e){ruim++;}}else ruim++;}
+ const salvou=salvar(false);
+ if(!salvou)toast("⚠ A FOTO NÃO FOI SALVA — memória cheia. Envie a coleta e libere espaço.");
+ else if(ok&&!ruim)toast(ok===1?"Foto salva ✓":(ok+" fotos salvas ✓"));
+ else if(ok)toast(ok+" foto(s) salva(s); "+ruim+" não pôde ser lida.");
+ else toast("⚠ A foto não pôde ser lida. Tente de novo ou use Galeria.");
+}
 function viewFotos(){if(!atual.fotos)atual.fotos=[];const tags=["Ambiente geral","Ergonomia","Ruído","Calor","Vibração","Iluminância","Químico","Biológico","Acidente/Ambiente","Monta-carga","Câmara fria","Máquina"];
  const rows=atual.fotos.map((p,i)=>'<div class="row">'+imgFoto(p,"max-width:100%;max-height:220px;border-radius:8px;border:1px solid var(--linha)")+
   '<div class="addrow" style="margin-top:6px"><button class="btn noprint" style="min-height:44px" onclick="editarFotoIdx('+i+')">Marcar rosto</button></div>'+
@@ -905,9 +1244,9 @@ function viewFotos(){if(!atual.fotos)atual.fotos=[];const tags=["Ambiente geral"
   painelSug(i)+
   '<button class="btn del noprint" style="margin-top:8px" onclick="delFoto('+i+')">Remover</button></div>').join("");
  return painelPrivacidade()+'<div class="card"><h2>Fotos / evidências</h2><p class="hint">Fotos do ambiente e das situações avaliadas.</p>'+(rows||'<p class="muted">Nenhuma.</p>')+
-  '<button class="btn add noprint" onclick="pickPhoto(d=>{atual.fotos.push({src:d,tag:\'Ambiente geral\',desc:\'\'});render();})">+ Adicionar foto</button></div>';}
+  '<button class="btn add noprint" onclick="pickPhoto(d=>{atual.fotos.push({src:d,tag:\'Ambiente geral\',desc:\'\'});salvar(false);render();})">+ Adicionar foto</button></div>';}
 function setFoto(i,k,v){atual.fotos[i][k]=v;}
-function delFoto(i){atual.fotos.splice(i,1);render();}
+function delFoto(i){if(!confirm("Remover esta foto? Não dá para desfazer."))return;atual.fotos.splice(i,1);salvar(false);render();}
 
 /* AET */
 function viewAet(){const algum=atual.gatilhos.some(g=>g==="Sim");
@@ -940,27 +1279,228 @@ function viewParecer(){return '<div class="card"><h2>Parecer técnico</h2>'+inp(
 
 /* ações */
 function novaFicha(){const f=fichaVazia();fichas.push(f);atual=JSON.parse(JSON.stringify(f));aba="ident";salvar(false);renderSetorSel();renderTabs();render();}
-function salvar(aviso){if(!atual)return;const i=fichas.findIndex(x=>x.id===atual.id);const copy=JSON.parse(JSON.stringify(atual));
- if(i>=0)fichas[i]=copy;else fichas.push(copy);const ok=lsSet(KEYF(),fichas);
+/* ===== Persistência à prova de campo =====
+   Regra: nada que foi digitado pode depender de um único evento.
+   - grava em input E change (o seletor só dispara change em alguns navegadores);
+   - grava ao sair, ao trocar de app e ao apagar a tela do celular, que é quando
+     o sistema mata a aba em segundo plano;
+   - confere o resultado da gravação e avisa NA HORA quando falha, em vez de
+     deixar o avaliador preenchendo no vazio;
+   - mantém um espelho da última gravação boa, para o caso de o arquivo principal
+     ser corrompido no meio de uma escrita.                                      */
+let ULTSALVO=0, FALHOU=false, ULTESPELHO=0, ESPELHO_OK=true;
+function espelhar(){
+ if(!ESPELHO_OK)return;
+ try{
+  const bruto=localStorage.getItem(KEYF()); if(!bruto)return;
+  localStorage.setItem(APPKEY+"_bkp_"+(EMPID||"nova"),JSON.stringify({t:Date.now(),f:bruto}));
+ }catch(e){ ESPELHO_OK=false;   /* sem espaço para o espelho: o principal tem prioridade */
+  try{localStorage.removeItem(APPKEY+"_bkp_"+(EMPID||"nova"));}catch(e2){} }
+}
+function avisoMemoria(mostrar){
+ let el=document.getElementById("memwarn");
+ if(!mostrar){ if(el)el.remove(); return; }
+ if(el)return;
+ el=document.createElement("div"); el.id="memwarn";
+ el.style.cssText="position:fixed;left:0;right:0;top:0;z-index:999;background:#c0392b;color:#fff;"+
+  "padding:12px;font-size:13.5px;font-weight:700;text-align:center;line-height:1.35";
+ el.innerHTML='NÃO ESTÁ SALVANDO — memória do aparelho cheia.<br>'+
+  '<span style="font-weight:400">Toque em <b>Backup</b> e guarde o arquivo agora, antes de continuar preenchendo.</span>';
+ document.body.appendChild(el);
+}
+function carimbo(){
+ const el=document.getElementById("hsub"); if(!el)return;
+ if(FALHOU){el.textContent="⚠ NÃO ESTÁ SALVANDO — exporte o backup";return;}
+ if(!ULTSALVO){el.textContent=(atual&&atual.ident&&atual.ident.empresa)?atual.ident.empresa:"Avaliação de riscos";return;}
+ const d=new Date(ULTSALVO),p=n=>String(n).padStart(2,"0");
+ el.textContent="salvo "+p(d.getHours())+":"+p(d.getMinutes())+":"+p(d.getSeconds());
+}
+function salvar(aviso){
+ if(!atual)return true;
+ const i=fichas.findIndex(x=>x.id===atual.id);
+ /* cópia sem duplicar as fotos na memória: a imagem vira referência e volta como a MESMA string */
+ let copy; try{copy=FDB.db?JSON.parse(JSON.stringify(atual,fotoReplacer),fotoReviver):JSON.parse(JSON.stringify(atual));}catch(e){copy=JSON.parse(JSON.stringify(atual));}
+ if(i>=0)fichas[i]=copy;else fichas.push(copy);
+ try{localStorage.setItem(APPKEY+"_onde",JSON.stringify({emp:EMPID,ficha:atual.id,aba:aba}));}catch(e){}
+ const ok=lsSet(KEYF(),fichas);
+ FALHOU=!ok; avisoMemoria(!ok);
+ if(ok){ ULTSALVO=Date.now();
+  if(Date.now()-ULTESPELHO>120000){ espelhar(); ULTESPELHO=Date.now(); } }
  if(atual.ident&&atual.ident.resp&&!RESP.some(r=>r.nome===atual.ident.resp))RESP=respLista();
- if(aviso){const el=document.getElementById("hsub");el.textContent=ok?"Salvo neste aparelho ✓":"Memória cheia — exporte o backup agora";setTimeout(()=>el.textContent=(atual&&atual.ident.empresa)?atual.ident.empresa:"Avaliação de riscos",2400);}}
-let autot;document.addEventListener("input",()=>{clearTimeout(autot);autot=setTimeout(()=>salvar(false),900);});
+ if(aviso){const el=document.getElementById("hsub");
+  if(el){el.textContent=ok?"Salvo neste aparelho ✓":"NÃO SALVOU — memória cheia";setTimeout(carimbo,2400);} }
+ else carimbo();
+ return ok;
+}
+let autot;
+function agendarSalvar(){clearTimeout(autot);autot=setTimeout(()=>salvar(false),400);}
+function salvarJa(){clearTimeout(autot);salvar(false);}
+document.addEventListener("input",agendarSalvar);
+document.addEventListener("change",agendarSalvar);
+document.addEventListener("visibilitychange",function(){if(document.visibilityState==="hidden")salvarJa();});
+window.addEventListener("pagehide",salvarJa);
+window.addEventListener("blur",salvarJa);
+setInterval(function(){if(atual)salvarJa();},20000);
 
 /* exportações */
 function tempoObj(r){return(r.tempo_tipo||r.tempo_det)?{tipo:r.tempo_tipo,detalhes:r.tempo_det}:undefined;}
 function quantArr(r){if(r.tipo_avaliacao!=="Quantitativa")return undefined;const q=r.quant||{};if(!Object.values(q).some(x=>x))return undefined;
  return[{instrumento:q.instrumento,marca:q.marca,modelo:q.modelo,tecnica:q.tecnica,unidade_medida:q.unidade_medida,intensidade:q.intensidade,na_minimo:q.na_minimo,lt_maximo:q.lt_maximo}];}
-function riscoPayload(r){const o={risco:r.risco,tipo_avaliacao:r.tipo_avaliacao,envia_esocial:r.envia_esocial,matriz_risco:matrizAtual(),rota_probabilidade:(TIPOS_RISCO.find(x=>x.k===tipoDoRisco(r))||{}).item,
+function riscoPayload(r){const o={risco:r.risco,tipo_avaliacao:r.tipo_avaliacao,envia_esocial:r.envia_esocial||"Não",matriz_risco:matrizAtual(),rota_probabilidade:(TIPOS_RISCO.find(x=>x.k===tipoDoRisco(r))||{}).item,
  peso_criterio_nivel_1:r.sev||undefined,peso_criterio_nivel_2:r.prob||undefined,fontes_geradoras:r.fontes.length?r.fontes:undefined,
  tempo_exposicao:tempoObj(r),quantitativas:quantArr(r),eficacia_epi:r.eficacia_epi||undefined,eficacia_epc:r.eficacia_epc||undefined,
- epis_utilizados:r.epis.length?r.epis:undefined,epcs_utilizados:r.epcs.length?r.epcs:undefined,medidas_recomendadas:r.medidas.length?r.medidas:undefined,
+ epis_utilizados:r.epis.length?r.epis.map(epiTexto):undefined,epis_detalhe:r.epis.length?r.epis.map(epiObj):undefined,epcs_utilizados:r.epcs.length?r.epcs:undefined,medidas_recomendadas:r.medidas.length?r.medidas:undefined,
  dados_adicionais:r.observacoes?{observacoes:r.observacoes}:undefined,
- previdenciario:{aposentadoria_especial:r.ap,gfip:r.gfip||undefined,fae:r.fae||undefined,insalubridade:{grau:r.insal_grau,porcentagem:r.insal_pct},periculosidade:{grau:r.peric_grau,porcentagem:"0"}}};
+ previdenciario:{aposentadoria_especial:r.ap||"Não",gfip:r.gfip||undefined,fae:r.fae||undefined,insalubridade:{grau:r.insal_grau,porcentagem:r.insal_pct},periculosidade:{grau:r.peric_grau,porcentagem:"0"}}};
  Object.keys(o).forEach(k=>o[k]===undefined&&delete o[k]);return o;}
+/* ===== blocos que faltavam na exportação =====
+   Até aqui o arquivo levava só os riscos, o plano e as recomendações. O
+   checklist da AEP, o de acidente, a oitiva, os pontos de medição, os
+   químicos e os biológicos ficavam apenas no backup — e por isso não subiam.
+   Agora vão no mesmo arquivo, cada um no seu bloco, por setor.              */
+/* Aceita as duas formas: o objeto {nome,ca} do app e o texto cru que vem do
+   SGG ("Luva térmica — CA 12345"). Sem isso a comparação acusava diferença em
+   todo risco, mesmo sem ninguém ter editado nada.                           */
+function epiObj(e){
+ /* um EPI pode ter varios CAs: a empresa fornece equivalentes com CAs diferentes */
+ if(e&&typeof e==="object"){
+  let cas=[];
+  if(Array.isArray(e.cas))cas=e.cas.map(x=>String(x||"").replace(/\D/g,"")).filter(Boolean);
+  else if(e.ca)cas=[String(e.ca).replace(/\D/g,"")].filter(Boolean);
+  return {nome:String(e.nome||""),cas:cas};
+ }
+ const s=String(e==null?"":e);
+ const m=/^(.*?)\s*[—–-]\s*CA\s*[:º°]?\s*([0-9]{3,8})\s*$/i.exec(s);
+ return m?{nome:m[1].trim(),cas:[m[2]]}:{nome:s,cas:[]};
+}
+function epiTexto(e){const o=epiObj(e);return o.cas.length?(o.nome+" — CA "+o.cas.join(", ")):o.nome;}
+function aepPayload(f){
+ const out=[];let k=0;
+ ERGO.forEach(g=>{ g[1].forEach(it=>{
+  const o=(f.ergo||[])[k]||{}; k++;
+  if(!o.s)return;
+  out.push({categoria:g[0],item:it,
+   status:(o.s==="C"?"Conforme":(o.s==="NC"?"Não conforme":"N.A.")),
+   severidade:o.sev||undefined,probabilidade:o.prob||undefined,
+   nivel:(o.s==="NC")?(nivel(+o.sev,+o.prob)||undefined):undefined,
+   fator_de_risco:o.obs||undefined,medida_recomendada:o.acao||undefined});});});
+ return out;
+}
+function acidPayload(f){
+ const out=[];
+ ACID.forEach((it,i)=>{ const o=(f.acidente||[])[i]||{}; if(!o.s)return;
+  out.push({item:it,status:(o.s==="C"?"Conforme":(o.s==="NC"?"Não conforme":"N.A.")),
+   severidade:o.sev||undefined,probabilidade:o.prob||undefined,
+   nivel:(o.s==="NC")?(nivel(+o.sev,+o.prob)||undefined):undefined,
+   fator_de_risco:o.obs||undefined,
+   epcs:(o.epcs||[]).length?o.epcs:undefined,
+   epis:(o.epis||[]).length?o.epis.map(epiObj):undefined});});
+ return out;
+}
+function medicoesPayload(f){
+ const out=[];
+ [["ruido","Ruído"],["calor","Calor (IBUTG)"],["vibr","Vibração"]].forEach(par=>{
+  (((f.fisicos||{})[par[0]])||[]).forEach(m=>{
+   if(!m.local&&!m.valor&&!m.func&&!m.fonte)return;
+   out.push({agente:par[1],tipo:m.tipo||undefined,local:m.local||"",
+    funcionario:m.func||undefined,equipamento:m.equip||undefined,
+    atividade:m.atividade||undefined,resultado:m.valor||"",
+    tempo_exposicao:m.tempo||undefined,fonte_geradora:m.fonte||undefined,
+    epcs:(m.epcs||[]).length?m.epcs:undefined,
+    epis:(m.epis||[]).length?m.epis.map(epiObj):undefined,
+    observacoes:m.obs||undefined,assinado:!!m.assinatura});});});
+ [["frio","Frio"],["umid","Umidade"]].forEach(par=>{
+  (((f.fisicos||{})[par[0]])||[]).forEach(m=>{
+   if(!m.local&&!m.situacao&&!m.func&&!m.fonte)return;
+   out.push({agente:par[1],tipo_avaliacao:"Qualitativa",local:m.local||"",
+    funcionario:m.func||undefined,situacao_constatada:m.situacao||undefined,
+    tempo_exposicao:m.tempo||undefined,fonte_geradora:m.fonte||undefined,
+    epcs:(m.epcs||[]).length?m.epcs:undefined,
+    epis:(m.epis||[]).length?m.epis.map(epiObj):undefined,
+    observacoes:m.obs||undefined,assinado:!!m.assinatura});});});
+ return out;
+}
+function ilumPayload(f){
+ return (f.ilum||[]).filter(o=>o.local||(o.pts||[]).some(p=>p.lux||p.onde)).map(o=>{
+  const pts=(o.pts||[]).filter(p=>p.lux||p.onde);
+  const vals=pts.map(p=>parseFloat(String(p.lux||"").replace(",","."))).filter(v=>!isNaN(v));
+  return {agente:"Iluminância",grupo:"Ergonômico",posto:o.local||"",
+   funcionario:o.func||undefined,cargo_ghe:(f.ident||{}).ghe||undefined,
+   data:(f.ident||{}).data||undefined,equipamento:o.equip||undefined,unidade:"lux",
+   pontos:pts.map(p=>({onde:p.onde||"",lux:p.lux||""})),
+   media_lux:vals.length?(Math.round(vals.reduce((a,b)=>a+b,0)/vals.length*10)/10):undefined,
+   observacoes:o.obs||undefined};});
+}
+function oitivaPayload(f){
+ return (f.oitiva||[]).filter(t=>t.nome||t.queixa).map(t=>({
+  nome:t.nome||"",funcao:t.funcao||"",unidade_de_origem:t.unidade||undefined,
+  queixa:t.queixa||"",sugestao:t.sugestao||undefined,assinado:!!t.assinatura}));
+}
+function quiPayload(f){
+ return (f.quimicos||[]).filter(q=>q.nome).map(q=>({produto:q.nome,tipo:q.tipo||undefined,
+  fds:q.fds||undefined,medicao:q.medicao||undefined,fonte_geradora:q.fonte||undefined,
+  funcionario:q.func||undefined,epcs:(q.epcs||[]).length?q.epcs:undefined,
+  epis:(q.epis||[]).length?q.epis.map(epiObj):undefined,observacoes:q.obs||undefined}));
+}
+function bioPayload(f){
+ return (f.biologicos||[]).filter(b=>b.nome).map(b=>({agente:b.nome,situacao:b.obs||undefined,
+  fonte_geradora:b.fonte||undefined,medidas_de_controle:b.epi||undefined,
+  funcionario:b.func||undefined,epcs:(b.epcs||[]).length?b.epcs:undefined,
+  epis:(b.epis||[]).length?b.epis.map(epiObj):undefined}));
+}
+function aftPayload(f){
+ if(!f.aft||!f.aft.length)return undefined;
+ const out=[];
+ f.aft.forEach((a,i)=>{ if(!a.check)return;
+  const r=(f.aftResp||{})[i]||{};
+  if(!r.status&&!r.constatacao&&!r.acao)return;
+  out.push({item:a.texto,status:r.status||"",constatacao:r.constatacao||"",acao:r.acao||""});});
+ return out.length?out:undefined;
+}
+function gatilhosPayload(f){
+ const marcados=(f.gatilhos||[]).map((g,i)=>g?{gatilho:GATILHOS[i],presente:g}:null).filter(Boolean);
+ if(!marcados.length)return undefined;
+ return {aet_obrigatoria:(f.gatilhos||[]).some(g=>g==="Sim"),itens:marcados};
+}
+/* Risco marcado "Manter" que foi editado em campo (EPI, CA, medição, graduação,
+   fonte) não entra em PUT_alterar e a correção se perde. Comparamos com o que
+   veio do SGG e listamos as diferenças, para decidir no escritório.          */
+function origemDoRisco(f,r){
+ if(!DADOS||!DADOS.setores)return null;
+ const s=DADOS.setores.find(x=>("SET"+x.id_setor)===f.id); if(!s)return null;
+ return (s.riscos||[]).find(x=>norm(x.risco)===norm(r.orig||r.risco))||null;
+}
+function difManter(f,r){
+ const o=origemDoRisco(f,r); if(!o)return null;
+ const dif=[];
+ const epiTxt=a=>(a||[]).map(e=>{const x=epiObj(e);return (x.nome+"|"+x.ca).trim();}).sort().join(" ; ");
+ if(epiTxt(r.epis)!==epiTxt(o.epis_utilizados))dif.push("EPI/CA");
+ if(((r.epcs||[]).slice().sort().join(" ; "))!==((o.epcs_utilizados||[]).slice().sort().join(" ; ")))dif.push("EPC");
+ if(((r.fontes||[]).slice().sort().join(" ; "))!==((o.fontes_geradoras||[]).slice().sort().join(" ; ")))dif.push("fonte geradora");
+ if(norm(r.sev)!==norm(o.sev||"")||norm(r.prob)!==norm(o.prob||""))dif.push("severidade/probabilidade");
+ const qa=r.quant||{}, qb=o.quant||{};
+ if(String(qa.intensidade||"")!==String(qb.intensidade||""))dif.push("intensidade medida");
+ if(((r.medidas||[]).slice().sort().join(" ; "))!==((o.medidas||[]).slice().sort().join(" ; ")))dif.push("medidas");
+ return dif.length?dif:null;
+}
+function manterEditado(f){
+ const out=[];
+ (f.riscos||[]).forEach(r=>{ if(r._tipo!=="existente"||r.acao!=="manter")return;
+  const d=difManter(f,r); if(d)out.push({risco:r.risco,campos_alterados:d,
+   nota:"marcado como Manter, mas foi editado em campo: decida se vira PUT_alterar"});});
+ return out;
+}
 function exportarSGG(){salvar(false);
  const out={gerado_em:new Date().toISOString().slice(0,16).replace("T"," "),
-   nota:"Plano de acao em 5W2H (somente acoes incorporadas; propostas nao entram) e subsetores sao apoio para o PGR, nao sao gravados pelo SGG. A gravacao no SGG usa SOMENTE id_avaliacao_de_riscos + PUT_alterar/POST_incluir/DELETE_eliminar. Nº de trabalhadores, cargos, funcionários e turnos são apoio de campo e NÃO são gravados — assim mudanças no quadro (admissão, demissão, cargo/setor novo) não travam a importação.",
-   setores:[],nr24:(function(){const o=nr24();return Object.keys(o).length?Object.assign({_nota:"Avaliacao unica do estabelecimento (NR-24), nao por setor"},o):undefined;})(),
+   nota:"Blocos aep_nr17, acidente_e_ambiente, medicoes_agentes_fisicos, quimicos, biologicos, oitiva_nr17, apontamentos_aft, gatilhos_aet e parecer_de_campo sao o levantamento de campo: alimentam a AEP, o PGR e os laudos, e nao sao gravados pela API. EPI vai em epis_detalhe com nome e CA separados; epis_utilizados mantem o texto para compatibilidade. Plano de acao em 5W2H (somente acoes incorporadas; propostas nao entram) e subsetores sao apoio para o PGR, nao sao gravados pelo SGG. A gravacao no SGG usa SOMENTE id_avaliacao_de_riscos + PUT_alterar/POST_incluir/DELETE_eliminar. Nº de trabalhadores, cargos, funcionários e turnos são apoio de campo e NÃO são gravados — assim mudanças no quadro (admissão, demissão, cargo/setor novo) não travam a importação.",
+   setores:[],
+   achados_de_campo:(function(){const A=achados().filter(x=>x&&(String(x.texto||"").trim()||String(x.local||"").trim()));
+     return A.length?{_nota:"Registro livre da visita para relatorio proprio ao empregador, para tratativa imediata. NAO integra o PGR nem o plano de acao, e nao deve ser lancado no SGG.",
+       itens:A.map(x=>({observado:x.texto||"",local:x.local||"",setor:x.setor||undefined,
+         encaminhamento:x.enc||undefined,situacao:x.sit||undefined,base_normativa:x.base||undefined,
+         para_tratar_no_pgr:(x.enc==="Não resolvido — tratar no PGR")?true:undefined,
+         fotos:(x.fotos||[]).length||undefined}))}:undefined;})(),
+   nr24:(function(){const o=nr24();return Object.keys(o).length?Object.assign({_nota:"Avaliacao unica do estabelecimento (NR-24), nao por setor"},o):undefined;})(),
    pae:(function(){const v=paeVars();return Object.keys(v).length?{_nota:"Dados do estabelecimento para o PAE (modelo 1171 de PAE). Chaves = variaveis do SGG; colar cada uma na aba Variaveis da emissao.",variaveis:v}:undefined;})()};let resumo="";let resumoPlano=0;
  fichas.forEach(f=>{const alt=[],inc=[],eli=[];
    f.riscos.forEach(r=>{if(r._tipo==="novo"){if(r.risco)inc.push(riscoPayload(r));}else if(r.acao==="alterar")alt.push(riscoPayload(r));else if(r.acao==="eliminar")eli.push({risco:r.orig});});
@@ -974,9 +1514,24 @@ function exportarSGG(){salvar(false);
          o_que:a.medida,por_que:a.porque||"",onde:a.onde||f.ident.setor||"",
          quem:a.resp||"",quando:a.prazo||"",como:a.como||"",quanto:a.quanto||"",
          hierarquia_nr01:a.nivel,situacao:a.status,origem:a.origem||"manual"});});});
+   const aep=aepPayload(f), acid=acidPayload(f), med=medicoesPayload(f),
+         oit=oitivaPayload(f), qui=quiPayload(f), bio=bioPayload(f), ilu=ilumPayload(f);
    out.setores.push({setor:f.ident.setor,matriz_de_risco:f.matriz||matrizAtual(),id_avaliacao_de_riscos:f.sgg?f.sgg.id_avaliacao:"",PUT_alterar:alt,POST_incluir:inc,DELETE_eliminar:eli,
      plano_de_acao:plano,
      recomendacoes_de_campo:recs.length?recs:undefined,
+     aep_nr17:aep.length?aep:undefined,
+     acidente_e_ambiente:acid.length?acid:undefined,
+     equipamentos_do_local:(function(){const L=(((f.ambiente||{}).maqs)||[]).filter(m=>m&&m.nome&&m.nome.trim())
+       .map(m=>({equipamento:m.nome.trim(),quantidade:m.qtd||""}));return L.length?L:undefined;})(),
+     medicoes_agentes_fisicos:med.length?med:undefined,
+     iluminancia:ilu.length?ilu:undefined,
+     quimicos:qui.length?qui:undefined,
+     biologicos:bio.length?bio:undefined,
+     oitiva_nr17:oit.length?oit:undefined,
+     apontamentos_aft:aftPayload(f),
+     gatilhos_aet:gatilhosPayload(f),
+     _manter_com_edicao_em_campo:(function(){const m=manterEditado(f);return m.length?m:undefined;})(),
+     parecer_de_campo:(f.parecer&&(f.parecer.sintese||f.parecer.conclusao))?f.parecer:undefined,
      _subsetor:f.subsetor?{candidato_a_setor_novo:true,setor_pai:f.paiSetor||"",
        nota:"criado em campo; decidir se vira setor no SGG ou permanece agrupado no setor-pai"}:undefined,
      _referencia_campo:{unidade:f.ident.unidade,cargos:f.ident.ghe,n_trabalhadores:f.ident.ntrab,nota:"apoio de campo — NAO gravado no SGG"}});
@@ -987,7 +1542,9 @@ function exportarSGG(){salvar(false);
  if(pend)resumo='<div class="card" style="background:#fdecea;border-color:var(--vermelho);margin:0 0 10px"><strong>'+pend+' item(ns) na Conferência impedem o envio.</strong><p class="muted" style="margin:6px 0 0">O arquivo foi gerado, mas confira a aba Conferência antes de importar no SGG.</p></div>'+resumo;
  const props=fichas.reduce((a,f2)=>a+f2.riscos.reduce((b,r2)=>b+(r2.plano||[]).filter(x=>!x.noplano).length,0),0);
  resumo+='<p class="muted" style="margin-top:8px">Ações no plano: '+resumoPlano+' (formato 5W2H).'+(props?(' '+props+' proposta(s) não incorporada(s) ficaram de fora, como deve ser.'):'')+'</p>';
+ if(ENVIO_JSON){ENVIO_JSON(JSON.stringify(out,null,1),pend);return;}
  abrirDlg("Arquivo de atualização para o SGG",resumo,JSON.stringify(out,null,1),"atualizacao_sgg_"+hoje()+".json");}
+let ENVIO_JSON=null;
 /* Exporta queimando a tarja no pixel quando ligada: sem isso o rosto viajaria
    dentro do arquivo mesmo com a tarja aparentemente aplicada na tela.        */
 function coletarFotos(o,acc){
@@ -1028,7 +1585,12 @@ async function dlgBaixar(){
   try{const b=new Blob([txt],{type:"application/json"});const a=document.createElement("a");a.href=URL.createObjectURL(b);a.download=dlgNome;document.body.appendChild(a);a.click();a.remove();}
   catch(e){toast("Não foi possível baixar — use Copiar.");}
 }
-function toast(m){const el=document.getElementById("hsub");if(!el)return;const o=el.textContent;el.textContent=m;setTimeout(()=>el.textContent=o,2600);}
+/* aviso bem visível, acima da barra de baixo (antes era só a linha pequena do cabeçalho) */
+function toast(m){let s=document.getElementById("snack");
+ if(!s){s=document.createElement("div");s.id="snack";
+  s.style.cssText="position:fixed;left:12px;right:12px;bottom:calc(84px + env(safe-area-inset-bottom,0px));z-index:9999;background:#1c2733;color:#fff;padding:13px 14px;border-radius:12px;font:600 14.5px/1.3 system-ui,sans-serif;text-align:center;box-shadow:0 4px 16px rgba(0,0,0,.4);pointer-events:none";
+  document.body.appendChild(s);}
+ s.textContent=m;s.style.display="block";clearTimeout(toast.t);toast.t=setTimeout(()=>{s.style.display="none";},3400);}
 
 /* ==================== TELA INICIAL / EMPRESAS ==================== */
 function idxGet(){return lsGet(APPKEY+"_idx",[]);}
@@ -1085,7 +1647,7 @@ function aplicarImport(o){
  const err=validarImport(o); if(err){impErro(err);return;}
  const id=String(o.empresa.id_empresa||o.empresa.nome).replace(/[^A-Za-z0-9]/g,"_").slice(0,40);
  EMPID=id; lsSet(APPKEY+"_atual",id); lsSet(KEYD(),o); DADOS=o;
- fichas=preCarregar(); lsSet(KEYF(),fichas);
+ fichas=preCarregar(); migrarIlum(); migrarEPIs(); lsSet(KEYF(),fichas);
  idxPut({id:id,nome:o.empresa.nome||"",fantasia:o.empresa.fantasia||"",cidade:o.empresa.cidade||"",
    uf:o.empresa.estado||"",nsetores:o.setores.length,importado:hoje()});
  atual=fichas.length?JSON.parse(JSON.stringify(fichas[0])):null; aba="ident";
@@ -1103,7 +1665,7 @@ function arqBackup(input){const f=input.files&&input.files[0];if(!f)return;const
   const nome=(o[0].ident&&o[0].ident.empresa)||"backup";
   const id="bkp_"+nome.replace(/[^A-Za-z0-9]/g,"_").slice(0,30);
   EMPID=id;lsSet(APPKEY+"_atual",id);DADOS=lsGet(KEYD(),null);
-  fichas=o;lsSet(KEYF(),fichas);
+  fichas=o;migrarIlum();migrarEPIs();lsSet(KEYF(),fichas);
   idxPut({id:id,nome:nome,fantasia:"(restaurado de backup)",nsetores:o.length,importado:hoje()});
   atual=JSON.parse(JSON.stringify(fichas[0]));aba="ident";boot();toast("Backup restaurado: "+o.length+" ficha(s).");};
  r.readAsText(f);input.value="";}
@@ -1116,7 +1678,7 @@ function abrirEmpresa(id){carregarEmpresa(id);boot();}
 function removerEmpresa(id){
  perguntar("Remover esta empresa deste aparelho? As fichas preenchidas serão apagadas. Exporte o backup antes se ainda precisar delas.",()=>remEmp(id));}
 function remEmp(id){
- try{localStorage.removeItem(APPKEY+"_f_"+id);localStorage.removeItem(APPKEY+"_d_"+id);}catch(e){}
+ try{localStorage.removeItem(APPKEY+"_f_"+id);localStorage.removeItem(APPKEY+"_d_"+id);localStorage.removeItem(APPKEY+"_bkp_"+id);}catch(e){}
  idxSet(idxGet().filter(x=>x.id!==id));
  if(EMPID===id){EMPID=null;DADOS=null;fichas=[];atual=null;try{localStorage.removeItem(APPKEY+"_atual");}catch(e){}}
  aba="inicio";boot();}
@@ -1215,6 +1777,12 @@ function checarFicha(f){
 
   if(!(r.fontes||[]).length)
    add("conferir",nome,"Sem fonte geradora.","O PGR exige a fonte. Sem ela não se constrói medida de controle nem se sustenta o nexo.");
+
+  if(r._tipo==="existente"&&r.acao==="manter"){
+   const d=difManter(f,r);
+   if(d)add("conferir",nome,"Marcado como “Manter”, mas foi alterado em campo: "+d.join(", ")+".",
+    "Risco em “Manter” não entra em PUT_alterar, então essa correção não sobe ao SGG. Troque para “Alterar” se a mudança vale, ou desfaça a edição.");
+  }
  });
  checarUsoQui(f).forEach(([g,r2,q2])=>add(g,r2,q2===undefined?"":q2));
  checarFisicos(f).forEach(([g,r2,q2])=>add(g,r2,q2));
@@ -2019,6 +2587,7 @@ function attachTools(){
  const root=document.getElementById("app"); if(!root||!atual)return;
  root.querySelectorAll('textarea, input[type="text"], input:not([type])').forEach(el=>{
   if(el.dataset.tb)return; if(el.dataset.notb)return;
+  if(el.dataset.nomic)return;   /* data, CA e campos de colar: ditar número não ajuda e atrapalha a máscara */
   el.dataset.tb="1";
   el.setAttribute("spellcheck","true"); el.setAttribute("lang","pt-BR");
   const longo=el.tagName==="TEXTAREA";
@@ -2102,9 +2671,8 @@ function epiPicker(arr,tipo){
  const box=document.createElement("div");
  function add(nome,ca){
   const n=String(nome||"").trim(); if(!n)return;
-  const ja=arr.some(e=>norm((typeof e==="object")?e.nome:e)===norm(n));
-  if(ja){toast("Já está na lista.");return;}
-  if(ehEPI)arr.push({nome:n,ca:ca||caConhecido(n)||""});
+  /* nome repetido nao trava: o mesmo EPI pode ter varios CAs */
+  if(ehEPI){const c0=String(ca||caConhecido(n)||"").replace(/\D/g,"");arr.push({nome:n,cas:c0?[c0]:[]});}
   else arr.push(n);
   salvar(false); dr();
  }
@@ -2113,18 +2681,34 @@ function epiPicker(arr,tipo){
   /* ---- já registrados */
   if(arr.length){
    arr.forEach((v,i)=>{
-    const nome=(typeof v==="object")?v.nome:v, ca=(typeof v==="object")?v.ca:"";
+    const nome=(typeof v==="object")?v.nome:v;
+    if(ehEPI&&typeof v==="object"&&!Array.isArray(v.cas))arr[i]=v=epiObj(v);
     const l=document.createElement("div"); l.className="listed";
     const sp=document.createElement("span");
     sp.innerHTML='<strong>'+esc(curto(nome,60))+'</strong>';
     sp.title=nome;
     if(ehEPI){
-     const cw=document.createElement("div"); cw.className="addrow"; cw.style.marginTop="5px";
-     const ci=document.createElement("input");
-     ci.placeholder="CA (opcional)"; ci.value=ca||""; ci.inputMode="numeric";
-     ci.dataset.notb="1"; ci.style.maxWidth="150px"; ci.style.fontSize="15px";
-     ci.oninput=e=>{v.ca=e.target.value.replace(/\D/g,"").slice(0,8);};
-     cw.appendChild(ci); cw.appendChild(btnCAEPI(()=>ci.value)); sp.appendChild(cw);
+     v.cas=Array.isArray(v.cas)?v.cas:[];
+     if(!v.cas.length)v.cas.push("");
+     v.cas.forEach((cv,ci2)=>{
+      const cw=document.createElement("div"); cw.className="addrow"; cw.style.marginTop="5px";
+      const ci=document.createElement("input");
+      ci.placeholder="CA "+(ci2+1); ci.value=cv||""; ci.inputMode="numeric";
+      ci.dataset.notb="1"; ci.style.maxWidth="130px"; ci.style.fontSize="15px";
+      ci.oninput=e=>{v.cas[ci2]=e.target.value.replace(/\D/g,"").slice(0,8);salvar(false);};
+      cw.appendChild(ci); cw.appendChild(btnCAEPI(()=>ci.value));
+      if(v.cas.length>1){
+       const xb=document.createElement("button"); xb.type="button"; xb.className="btn del";
+       xb.textContent="×"; xb.style.minHeight="40px";
+       xb.onclick=()=>{v.cas.splice(ci2,1);salvar(false);dr();};
+       cw.appendChild(xb);
+      }
+      sp.appendChild(cw);
+     });
+     const mais=document.createElement("button"); mais.type="button"; mais.className="btn ghost";
+     mais.textContent="+ CA"; mais.style.cssText="margin-top:5px;min-height:38px;font-size:13px";
+     mais.onclick=()=>{v.cas.push("");salvar(false);dr();};
+     sp.appendChild(mais);
     }
     const b=document.createElement("button"); b.className="btn del"; b.textContent="×";
     b.style.minHeight="40px";
@@ -2477,7 +3061,16 @@ function descartarOr(i){delete IA_OR[i];render();}
        que saem a medida de controle e o indicador do PCMSO.
    Nomenclatura: gênero com inicial maiúscula, espécie minúscula; "spp." quando
    a espécie não é determinada; itálico é convenção de publicação e não é
-   aplicado aqui para não quebrar a importação no SGG.                        */
+   aplicado aqui para não quebrar a importação no SGG.
+   Fontes consultadas para montar e ampliar esta base:
+   - GESTIS Biological Agents Database (IFA/DGUV), fichas por atividade
+     (https://bioagent.dguv.de/list), em especial as fichas de produção e
+     processamento de carne, coleta de lixo, esgoto e contato com excremento
+     de pombos;
+   - Pathogen Safety Data Sheets, Public Health Agency of Canada
+     (https://www.canada.ca/en/public-health/services/laboratory-biosafety-biosecurity/
+      pathogen-safety-data-sheets-risk-assessment.html), para grupo de risco,
+     via de transmissão e sobrevivência de cada agente.                       */
 const BIO_SIT=[
  {sit:"Manipulação de carnes e aves cruas",
   a14:"Não consta no Anexo 14. Cozinha de restaurante não está na relação de atividades.",
@@ -2488,7 +3081,8 @@ const BIO_SIT=[
    {n:"Staphylococcus aureus",g:"Bactéria",f:"Manipulação sem higiene das mãos; lesão cutânea do manipulador",v:"Contato"},
    {n:"Clostridium perfringens",g:"Bactéria",f:"Carne mantida em temperatura inadequada",v:"Ingestão acidental"},
    {n:"Toxoplasma gondii",g:"Protozoário",f:"Carne crua ou malpassada",v:"Ingestão acidental"},
-   {n:"Taenia spp.",g:"Helminto",f:"Carne bovina ou suína crua",v:"Ingestão acidental"}]},
+   {n:"Taenia spp.",g:"Helminto",f:"Carne bovina ou suína crua",v:"Ingestão acidental"},
+   {n:"Cryptosporidium parvum",g:"Protozoário",f:"Carne crua e superfície contaminada por fezes de bovino",v:"Fecal-oral"}]},
  {sit:"Manipulação de peixes, frutos do mar e moluscos",
   a14:"Não consta no Anexo 14.",
   ag:[
@@ -2542,7 +3136,11 @@ const BIO_SIT=[
    {n:"Giardia duodenalis",g:"Protozoário",f:"Efluente",v:"Fecal-oral"},
    {n:"Entamoeba histolytica",g:"Protozoário",f:"Efluente",v:"Fecal-oral"},
    {n:"Vírus da hepatite A",g:"Vírus",f:"Efluente",v:"Fecal-oral"},
-   {n:"Clostridium tetani",g:"Bactéria",f:"Lodo e material perfurocortante",v:"Inoculação por ferimento"}]},
+   {n:"Clostridium tetani",g:"Bactéria",f:"Lodo e material perfurocortante",v:"Inoculação por ferimento"},
+   {n:"Campylobacter jejuni",g:"Bactéria",f:"Efluente e lodo",v:"Fecal-oral; contato"},
+   {n:"Yersinia enterocolitica",g:"Bactéria",f:"Efluente e lodo",v:"Contato"},
+   {n:"Helicobacter pylori",g:"Bactéria",f:"Efluente",v:"Fecal-oral"},
+   {n:"Aspergillus fumigatus",g:"Fungo",f:"Lodo em decomposição; aerossol ao desobstruir",v:"Inalação de esporos"}]},
  {sit:"Câmara fria e estoque de perecível",
   a14:"Não consta no Anexo 14.",
   ag:[
@@ -2563,7 +3161,36 @@ const BIO_SIT=[
    {n:"Leptospira interrogans",g:"Bactéria",f:"Urina de roedor em piso, estoque e embalagem",v:"Contato com pele lesada ou mucosa"},
    {n:"Salmonella spp.",g:"Bactéria",f:"Fezes de roedor, barata e ave sobre alimento e superfície",v:"Contato"},
    {n:"Hantavírus",g:"Vírus",f:"Excreta seca de roedor silvestre em depósito pouco ventilado",v:"Inalação de aerossol"},
-   {n:"Toxoplasma gondii",g:"Protozoário",f:"Fezes de felino em área externa e depósito",v:"Fecal-oral"}]}
+   {n:"Toxoplasma gondii",g:"Protozoário",f:"Fezes de felino em área externa e depósito",v:"Fecal-oral"}]},
+ {sit:"Praça de alimentação e circulação de shopping",
+  a14:"Não consta no Anexo 14.",
+  ag:[
+   {n:"Legionella pneumophila",g:"Bactéria",f:"Torre de resfriamento, bandeja de condensado e umidificador do ar-condicionado central",v:"Inalação de aerossol"},
+   {n:"Vírus influenza",g:"Vírus",f:"Público e colegas sintomáticos em ambiente climatizado de grande circulação",v:"Gotícula; inalação"},
+   {n:"SARS-CoV-2",g:"Vírus",f:"Contato próximo e prolongado com o público",v:"Aerossol; gotícula"},
+   {n:"Norovírus",g:"Vírus",f:"Mesa, bandeja e balcão de alta rotatividade; manipulador doente",v:"Contato; fecal-oral"},
+   {n:"Staphylococcus aureus",g:"Bactéria",f:"Superfícies de uso comum, bandejas e terminal de pagamento",v:"Contato"},
+   {n:"Aspergillus spp.",g:"Fungo",f:"Filtro e duto de ar-condicionado com limpeza vencida",v:"Inalação de esporos"}]},
+ {sit:"Área técnica, forro e cobertura com presença de aves",
+  a14:"Não consta no Anexo 14. O contato com aves previsto no Anexo 14 é de criação e abate, não a presença de pombos na edificação.",
+  ag:[
+   {n:"Chlamydia psittaci",g:"Bactéria",f:"Excremento seco de pombo em forro, laje técnica e casa de máquinas",v:"Inalação de aerossol"},
+   {n:"Histoplasma capsulatum",g:"Fungo",f:"Excremento acumulado de aves e morcegos em local pouco ventilado",v:"Inalação de esporos"},
+   {n:"Cryptococcus neoformans",g:"Fungo",f:"Excremento seco de pombo",v:"Inalação"},
+   {n:"Salmonella enteritidis",g:"Bactéria",f:"Fezes de ave sobre superfície e equipamento",v:"Contato"},
+   {n:"Mycobacterium avium",g:"Bactéria",f:"Excremento de ave",v:"Inalação; contato"},
+   {n:"Argas reflexus",g:"Artrópode",f:"Ninho de pombo em forro e beiral (carrapato do pombo)",v:"Picada"}]},
+ {sit:"Central de resíduos, compactador e doca",
+  a14:"Atenção: o grau máximo do Anexo 14 é para coleta e industrialização de lixo urbano. Resíduo do próprio empreendimento, levado à central e entregue à coleta pública, não é industrialização de lixo urbano. Descreva a atividade real antes de enquadrar.",
+  ag:[
+   {n:"Aspergillus fumigatus",g:"Fungo",f:"Resíduo em decomposição e compactador; aerossol na descarga",v:"Inalação de esporos"},
+   {n:"Penicillium spp.",g:"Fungo",f:"Resíduo orgânico acumulado e área úmida",v:"Inalação"},
+   {n:"Cladosporium spp.",g:"Fungo",f:"Superfície úmida da central e do compactador",v:"Inalação"},
+   {n:"Alternaria spp.",g:"Fungo",f:"Matéria orgânica em decomposição",v:"Inalação"},
+   {n:"Candida albicans",g:"Fungo",f:"Chorume e umidade constante nas mãos",v:"Contato"},
+   {n:"Leptospira interrogans",g:"Bactéria",f:"Urina de roedor na central de resíduos e na doca",v:"Contato com pele lesada ou mucosa"},
+   {n:"Hantavírus",g:"Vírus",f:"Excreta seca de roedor em área pouco ventilada",v:"Inalação de aerossol"},
+   {n:"Clostridium tetani",g:"Bactéria",f:"Perfurocortante misturado ao resíduo",v:"Inoculação por ferimento"}]}
 ];
 function bioBusca(q){
  const n=norm(q); if(!n)return BIO_SIT;
@@ -2585,6 +3212,7 @@ function viewBioSit(){
   '<div class="aft"><div class="t">Duas camadas, não confunda</div>'+
   '<ul><li><strong>Insalubridade (NR-15, Anexo 14):</strong> a relação é de <strong>atividades</strong>, não de espécies. Nomear a espécie não muda o grau. Em cozinha de restaurante, nenhuma das atividades listadas no Anexo 14 se aplica.</li>'+
   '<li><strong>Inventário do PGR (NR-01 e NR-09):</strong> aqui a espécie importa, porque é dela que saem a medida de controle e o indicador de saúde do PCMSO. “Bactérias e vírus” não sustenta medida nenhuma.</li></ul></div>'+
+  '<p class="hint" style="margin-top:8px">Base montada a partir das fichas por atividade do GESTIS (IFA/DGUV) e das fichas de segurança de patógenos da Agência de Saúde Pública do Canadá. É ponto de partida para o campo: confirme o que existe no ambiente e retire o que não se aplica.</p>'+
   '<label>Buscar situação ou agente</label>'+
   '<input value="'+esc(BIOQ)+'" data-notb="1" placeholder="ex.: esgoto, Leptospira, fungo, peixe" oninput="setBioQ(this.value);render()">'+
   '</div>';
@@ -3376,8 +4004,8 @@ function viewAmbiente(){
   '<div><label>Comprimento (m)</label><input inputmode="decimal" data-notb="1" value="'+esc(a.comp||"")+'" oninput="setAmb(\'comp\',this.value)"></div>'+
   '<div><label>Nº de postos no local</label><input inputmode="numeric" data-notb="1" value="'+esc(a.postos||"")+'" oninput="setAmb(\'postos\',this.value)"></div></div>'+
   '<label>Máquinas e equipamentos presentes no local</label>'+
-  '<textarea oninput="setAmb(\'maquinas\',this.value)">'+esc(a.maquinas||"")+'</textarea>'+
-  '<p class="hint" style="margin:-4px 0 0">Liste o que existe. Em fábrica, cada equipamento puxa NR-12 e pode puxar NR-11 (ponte rolante, talha, empilhadeira).</p>'+
+  '<div class="maq-slot"></div>'+
+  '<p class="hint" style="margin:-4px 0 0">Um por linha, com a quantidade. Em fábrica, cada equipamento puxa NR-12 e pode puxar NR-11 (ponte rolante, talha, empilhadeira).</p>'+
   '<label>Observações do ambiente</label>'+
   '<textarea oninput="setAmb(\'obs\',this.value)">'+esc(a.obs||"")+'</textarea>'+
   '<div class="foto-slot" data-p="amb" data-fld="fotos"></div></div>';
@@ -3400,7 +4028,9 @@ function textoAmbiente(){
  if(!p.length)return "";
  let t=p.join(", ")+".";
  t=t.charAt(0).toUpperCase()+t.slice(1);
- if(a.maquinas)t+=" Equipamentos no local: "+a.maquinas.trim().replace(/\.$/,"")+".";
+ const lm=Array.isArray(a.maqs)?a.maqs.filter(m=>m&&m.nome&&m.nome.trim()):[];
+ if(lm.length)t+=" Equipamentos no local: "+lm.map(m=>(m.qtd?(m.qtd+" "):"")+m.nome.trim()).join(", ")+".";
+ else if(a.maquinas)t+=" Equipamentos no local: "+a.maquinas.trim().replace(/\.$/,"")+".";
  if(a.obs)t+=" "+a.obs.trim();
  return t;
 }
@@ -4194,6 +4824,144 @@ async function exportarFotosZip(){
  catch(e){toast("Não foi possível baixar o ZIP neste navegador.");}
 }
 
+/* ==================== ENVIAR COLETA (pacote único) ====================
+   Um toque monta tudo o que a visita produziu: dados para o SGG, cópia completa
+   da coleta (para restaurar ou juntar dois aparelhos), fotos com a tarja de rosto
+   já aplicada, assinaturas e a planilha de legendas. Cada arquivo leva o nome da
+   empresa, de quem coletou, a data e a hora. O envio usa o compartilhamento do
+   Android (Drive, WhatsApp); se o aparelho não permitir, baixa um ZIP.           */
+const APP_VERSAO="2.0.0";
+const APP_DATA="11/12/2026";
+function aparelho(){let v=lsGet(APPKEY+"_aparelho",null);
+ if(!v||!v.id){v={id:"AP"+Date.now().toString(36)+Math.random().toString(36).slice(2,6),nome:""};lsSet(APPKEY+"_aparelho",v);}
+ return v;}
+function trocarAparelho(){const v=aparelho();
+ const n=prompt("Nome de quem usa este aparelho (vai no pacote enviado):",v.nome||"");
+ if(n===null)return false; v.nome=n.trim(); lsSet(APPKEY+"_aparelho",v); verInfo(); return true;}
+function fecharMais(){try{document.getElementById("maisdlg").close();}catch(e){}}
+function abrirMais(){verInfo();document.getElementById("maisdlg").showModal();}
+function verInfo(){const el=document.getElementById("verinfo");if(!el)return;
+ const v=aparelho();const u=lsGet(APPKEY+"_envio_"+(EMPID||""),null);
+ el.innerHTML="Versão do app: <b>"+APP_VERSAO+"</b> ("+APP_DATA+")<br>Aparelho: "+esc(v.nome||"sem nome")+
+  (u?("<br>Último envio desta empresa: "+esc(u.quando)+" · "+u.fotos+" foto(s) · "+esc(u.via)):"<br>Esta empresa ainda não foi enviada por este aparelho.");}
+let PACOTE=null;
+function fotosTodas(){
+ const lista=[],vistos=new Set();
+ fichas.forEach(f=>fotosDaFicha(f).forEach(x=>{vistos.add(x.p);lista.push(Object.assign({setor:f.ident.setor||"setor"},x));}));
+ try{const o=nr24();["sanFotos","vestFotos","refFotos","descFotos"].forEach(k=>(o[k]||[]).forEach(p=>{
+   if(p&&p.src){vistos.add(p);lista.push({setor:"Estabelecimento NR-24",p:p,tema:"NR-24",desc:""});}}));}catch(e){}
+ /* rede de segurança: qualquer foto guardada em outro bloco da ficha também vai */
+ const andar=(o,setor)=>{if(!o||typeof o!=="object")return;
+  if(Array.isArray(o)){o.forEach(v=>andar(v,setor));return;}
+  if(typeof o.src==="string"&&o.src.indexOf("data:image")===0&&!vistos.has(o)){vistos.add(o);lista.push({setor:setor,p:o,tema:o.tag||"Outras",desc:o.desc||""});}
+  Object.keys(o).forEach(k=>{if(o[k]&&typeof o[k]==="object")andar(o[k],setor);});};
+ fichas.forEach(f=>andar(f,f.ident.setor||"setor"));
+ return lista;
+}
+async function enviarColeta(){
+ salvar(false);
+ if(!fichas||!fichas.length){toast("Nada a enviar: nenhum setor nesta empresa.");return;}
+ if(!aparelho().nome){ if(!trocarAparelho())return; }
+ const body=document.getElementById("envbody"),foot=document.getElementById("envfoot"),dlg=document.getElementById("envdlg");
+ const fechar='<button class="btn del" onclick="document.getElementById(\'envdlg\').close()">Fechar</button>';
+ body.innerHTML='<p style="margin:0">Montando o pacote da coleta…</p>';foot.innerHTML='';
+ if(!dlg.open)dlg.showModal();
+ try{
+  const agora=new Date();const p2=n=>(n<10?"0":"")+n;const hora=p2(agora.getHours())+p2(agora.getMinutes());
+  const empresa=nomeArq((fichas[0]&&fichas[0].ident&&fichas[0].ident.empresa)||"empresa",30);
+  const quem=nomeArq(aparelho().nome||"aparelho",15);
+  const base="coleta_"+empresa+"_"+quem+"_"+hoje()+"_"+hora;
+  let sgg="",pend=0; ENVIO_JSON=(t,p)=>{sgg=t;pend=p||0;}; try{exportarSGG();}finally{ENVIO_JSON=null;}
+  /* cópia completa: só as chaves desta empresa e as bibliotecas comuns */
+  const outras=idxGet().map(x=>String(x.id)).filter(id=>id!==String(EMPID));
+  const chaves={};
+  for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);
+   if(!k||k.indexOf(APPKEY)!==0)continue;
+   if(/_bkp_|_idx$|_atual$|_onde$/.test(k))continue;
+   if(outras.some(id=>k.slice(-id.length)===id))continue;
+   try{chaves[k]=JSON.parse(localStorage.getItem(k));}catch(e){chaves[k]=localStorage.getItem(k);} }
+  const arquivos=[];
+  const lista=fotosTodas();
+  const csv=[["arquivo","setor","referente a","descricao","id_da_foto"]];const seq={};let n=0;
+  for(const x of lista){
+   const st=nomeArq(x.setor,30);seq[st]=(seq[st]||0)+1;
+   const arq=base+"_foto_"+st+"_"+String(seq[st]).padStart(3,"0")+"_"+nomeArq(x.tema,25)+".jpg";
+   const b=await fotoJPEG(x.p,1800); if(!b)continue;
+   arquivos.push({nome:arq,blob:b,tipo:"image/jpeg"}); csv.push([arq,x.setor,x.tema,x.desc,x.p.fid||""]); n++;
+   body.innerHTML='<p style="margin:0">Preparando as fotos… '+n+' de '+lista.length+'</p>';
+  }
+  const sigs=[];
+  const andarSig=(o,trilha)=>{if(!o||typeof o!=="object")return;
+   Object.keys(o).forEach(k=>{const v=o[k];
+    if(typeof v==="string"&&v.indexOf("data:image/png")===0&&/assin/i.test(k))sigs.push({trilha:trilha+"_"+k,d:v});
+    else if(v&&typeof v==="object")andarSig(v,trilha+"_"+k);});};
+  fichas.forEach(f=>andarSig(f,nomeArq(f.ident.setor||"setor",30)));
+  sigs.forEach((s,i)=>{try{arquivos.push({nome:base+"_assinatura_"+String(i+1).padStart(2,"0")+"_"+nomeArq(s.trilha,50)+".png",blob:dataURLtoBlob(s.d),tipo:"image/png"});}catch(e){}});
+  const meta={formato:"coleta-campo-2",app_versao:APP_VERSAO,gerado:agora.toISOString(),data_local:hoje(),hora_local:hora,
+   aparelho:aparelho(),empresa_id:EMPID,setores:fichas.length,fotos:n,assinaturas:sigs.length,pendencias_que_impedem:pend,
+   tarja_de_rosto:ocultarRostos()?"ligada":"DESLIGADA"};
+  let sggObj=null; try{sggObj=JSON.parse(sgg);}catch(e){sggObj=sgg;}
+  const dados=JSON.stringify({meta:meta,sgg:sggObj,coleta_completa:chaves},null,1);
+  const linhas=csv.map(r=>r.map(v=>'"'+String(v==null?"":v).replace(/"/g,'""')+'"').join(";")).join("\r\n");
+  arquivos.unshift({nome:base+"_legendas.csv",blob:new Blob(["﻿"+linhas],{type:"text/csv"}),tipo:"text/csv"});
+  arquivos.unshift({nome:base+"_dados.txt",blob:new Blob([dados],{type:"text/plain"}),tipo:"text/plain"});
+  const kb=Math.round(arquivos.reduce((a,x)=>a+x.blob.size,0)/1024);
+  PACOTE={base:base,arquivos:arquivos,fotos:n,sigs:sigs.length};
+  body.innerHTML=
+   (pend?'<div class="card" style="background:#fdecea;border-color:var(--vermelho);margin:0 0 10px"><strong>'+pend+' pendência(s) na Conferência.</strong><p class="muted" style="margin:6px 0 0">Você pode enviar assim mesmo; elas vão anotadas no pacote.</p></div>':'')+
+   '<table class="sum"><tr><th>Setores</th><td>'+fichas.length+'</td></tr><tr><th>Fotos</th><td>'+n+(lista.length>n?(' <span style="color:var(--vermelho)">('+(lista.length-n)+' não puderam ser lidas)</span>'):'')+'</td></tr>'+
+   '<tr><th>Assinaturas</th><td>'+sigs.length+'</td></tr><tr><th>Tamanho</th><td>'+(kb>1024?((kb/1024).toFixed(1)+" MB"):(kb+" kB"))+'</td></tr>'+
+   '<tr><th>Coletado por</th><td>'+esc(aparelho().nome)+'</td></tr><tr><th>Tarja de rosto</th><td>'+(ocultarRostos()?"ligada":"<strong style=\"color:var(--vermelho)\">DESLIGADA</strong>")+'</td></tr></table>'+
+   '<p class="muted" style="margin:10px 0 0">Toque em <b>Enviar</b> e escolha o <b>Drive</b> (pasta do cliente) ou o WhatsApp. Os dados continuam guardados neste aparelho depois do envio.</p>';
+  foot.innerHTML='<button class="btn primary" onclick="pacoteCompartilhar()">Enviar</button><button class="btn ghost" onclick="pacoteZip()">Baixar ZIP</button>'+fechar;
+ }catch(e){
+  body.innerHTML='<p style="margin:0;color:var(--vermelho)"><strong>Não consegui montar o pacote.</strong> '+esc(String(e&&e.message||e))+'</p><p class="muted">Os dados continuam salvos no aparelho. Use Mais → Arquivo SGG como reserva.</p>';
+  foot.innerHTML=fechar;
+ }
+}
+function marcarEnvio(via){const d=new Date();const p2=n=>(n<10?"0":"")+n;
+ lsSet(APPKEY+"_envio_"+(EMPID||""),{quando:hoje()+" "+p2(d.getHours())+":"+p2(d.getMinutes()),fotos:PACOTE?PACOTE.fotos:0,via:via});
+ try{carimbo();}catch(e){}}
+async function pacoteCompartilhar(){
+ if(!PACOTE)return;
+ let files=[]; try{files=PACOTE.arquivos.map(a=>new File([a.blob],a.nome,{type:a.tipo}));}catch(e){files=[];}
+ if(!files.length||!navigator.canShare||!navigator.canShare({files:files})){
+  toast("Este aparelho não compartilha arquivos direto do app. Use Baixar ZIP.");return;}
+ try{await navigator.share({files:files,title:PACOTE.base});
+  marcarEnvio("compartilhamento");
+  document.getElementById("envbody").innerHTML='<p style="margin:0"><strong>Pacote entregue ao aplicativo escolhido.</strong></p><p class="muted">Confira no Drive ou no WhatsApp se os arquivos terminaram de subir antes de sair da área com sinal.</p>';
+ }catch(e){ if(e&&e.name==="AbortError")toast("Envio cancelado. Nada foi enviado."); else toast("O envio falhou. Use Baixar ZIP."); }
+}
+async function pacoteZip(){
+ if(!PACOTE)return;
+ let Z;try{Z=await carregarJSZip();}catch(e){toast(e.message);return;}
+ toast("Gerando o ZIP…");
+ const zip=new Z(); PACOTE.arquivos.forEach(a=>zip.file(a.nome,a.blob));
+ const blob=await zip.generateAsync({type:"blob"}); const nome=PACOTE.base+".zip";
+ if(CAP_DL){try{await CAP_DL.save({filename:nome,data:blob});marcarEnvio("ZIP baixado");toast("ZIP salvo.");return;}catch(e){}}
+ try{const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=nome;document.body.appendChild(a);a.click();a.remove();
+  marcarEnvio("ZIP baixado");toast("ZIP na pasta Downloads do aparelho: "+nome);}
+ catch(e){toast("Não foi possível baixar o ZIP neste navegador.");}
+}
+/* ---- atualização do app em campo ---- */
+async function buscarAtualizacao(){
+ if(!navigator.onLine){toast("Sem internet agora. Tente de novo quando houver sinal.");return;}
+ salvar(false); toast("Buscando a versão nova…");
+ try{ if("serviceWorker" in navigator){const r=await navigator.serviceWorker.getRegistration(); if(r)await r.update();} }catch(e){}
+ setTimeout(()=>location.reload(),600);
+}
+async function checarVersao(){
+ try{ if(!navigator.onLine||location.protocol!=="https:"||/claude\.ai|claudeusercontent|anthropic/.test(location.hostname))return;
+  const r=await fetch("versao.json?t="+Date.now(),{cache:"no-store"}); if(!r.ok)return; const j=await r.json();
+  if(j&&j.versao&&j.versao!==APP_VERSAO&&!document.getElementById("verbar")){
+   const b=document.createElement("div"); b.id="verbar";
+   b.style.cssText="background:#1b8a5a;color:#fff;padding:10px 12px;font:600 13.5px system-ui,sans-serif;display:flex;gap:10px;align-items:center;justify-content:space-between";
+   b.innerHTML='<span>Há uma versão nova do app ('+esc(String(j.versao))+').</span><button style="background:#fff;color:#1b8a5a;border:0;border-radius:8px;padding:8px 12px;font:700 13px system-ui,sans-serif" onclick="buscarAtualizacao()">Atualizar</button>';
+   const t=document.getElementById("tabs"); if(t&&t.parentNode)t.parentNode.insertBefore(b,t);
+  } }catch(e){}
+}
+setTimeout(checarVersao,2500); window.addEventListener("online",()=>setTimeout(checarVersao,1500));
+
 /* rede */
 function net(){const p=document.getElementById("netpill");if(navigator.onLine){p.textContent="online";p.style.background="#eafaf1";p.style.color="#1b8a5a";}else{p.textContent="offline ✓";p.style.background="#fff6d6";p.style.color="#92400e";}}
 window.addEventListener("online",net);window.addEventListener("offline",net);
@@ -4217,6 +4985,120 @@ fotosInit().then(()=>{
 /* app instalável (fora do Claude): funciona sem internet depois da 1ª abertura */
 try{ if("serviceWorker" in navigator && location.protocol==="https:" && !/claude\.ai|claudeusercontent|anthropic/.test(location.hostname))
   navigator.serviceWorker.register("sw.js").catch(()=>{}); }catch(e){}
+</script>
+
+<!-- TEMPORARIO: exportacao bruta para recuperar respostas que o exportador normal nao grava. Remover apos a recuperacao. -->
+<div style="display:none">
+  <button id="dumpBruto" style="background:#8a1c1c;color:#fff;border:0;border-radius:10px;padding:11px 14px;font:600 13px system-ui,sans-serif;box-shadow:0 2px 10px rgba(0,0,0,.35)">Exportar bruto</button>
+</div>
+<script>
+(function(){
+  function semImagens(s){ return s.replace(/data:image\/[a-z+.-]+;base64,[A-Za-z0-9+\/=]+/g,"<IMG>"); }
+  function lerStorage(st){
+    var o={};
+    try{ for(var i=0;i<st.length;i++){ var k=st.key(i), v=st.getItem(k); try{ o[k]=JSON.parse(v); }catch(e){ o[k]=v; } } }
+    catch(e){ o._erro=String(e); }
+    return o;
+  }
+  function lerIDB(){
+    return new Promise(function(resolve){
+      if(!window.indexedDB || !indexedDB.databases){ resolve({_erro:"indexedDB.databases indisponivel neste navegador"}); return; }
+      indexedDB.databases().then(function(lista){
+        var res={}, rest=lista.length;
+        if(!rest){ resolve(res); return; }
+        lista.forEach(function(info){
+          var nome=info && info.name;
+          if(!nome){ if(--rest===0) resolve(res); return; }
+          var req=indexedDB.open(nome);
+          req.onerror=function(){ res[nome]={_erro:"falha ao abrir"}; if(--rest===0) resolve(res); };
+          req.onsuccess=function(){
+            var db=req.result, lojas=[];
+            try{ lojas=Array.prototype.slice.call(db.objectStoreNames); }catch(e){}
+            if(!lojas.length){ try{db.close();}catch(e){} res[nome]={}; if(--rest===0) resolve(res); return; }
+            var acc={}, pend=lojas.length, tx;
+            try{ tx=db.transaction(lojas,"readonly"); }
+            catch(e){ try{db.close();}catch(e2){} res[nome]={_erro:String(e)}; if(--rest===0) resolve(res); return; }
+            lojas.forEach(function(s){
+              var g;
+              try{ g=tx.objectStore(s).getAll(); }
+              catch(e){ acc[s]={_erro:String(e)}; if(--pend===0){ try{db.close();}catch(e2){} res[nome]=acc; if(--rest===0) resolve(res); } return; }
+              g.onsuccess=function(){ acc[s]=g.result; if(--pend===0){ try{db.close();}catch(e2){} res[nome]=acc; if(--rest===0) resolve(res); } };
+              g.onerror=function(){ acc[s]={_erro:"getAll falhou"}; if(--pend===0){ try{db.close();}catch(e2){} res[nome]=acc; if(--rest===0) resolve(res); } };
+            });
+          };
+        });
+      }).catch(function(e){ resolve({_erro:String(e)}); });
+    });
+  }
+  function coletar(){
+    return lerIDB().then(function(idb){
+      var out={ _meta:{ gerado:new Date().toISOString(), origem:location.href, chavesLS:0, bancosIDB:0 } };
+      out.localStorage=lerStorage(window.localStorage);
+      out.sessionStorage=lerStorage(window.sessionStorage);
+      out.indexedDB=idb;
+      try{ out._meta.chavesLS=Object.keys(out.localStorage).length; }catch(e){}
+      try{ out._meta.bancosIDB=Object.keys(idb).length; }catch(e){}
+      return semImagens(JSON.stringify(out,null,1));
+    });
+  }
+  var btn=document.getElementById("dumpBruto");
+  btn.addEventListener("click",async function(){
+    var txt, nome="bruto_armazenamento_"+new Date().toISOString().slice(0,10)+".json";
+    btn.textContent="Lendo...";
+    try{ txt=await coletar(); }catch(e){ alert("Falhou ao ler o armazenamento: "+e); btn.textContent="Exportar bruto"; return; }
+    btn.textContent="Exportar bruto";
+    var arq=null;
+    try{ arq=new File([txt],nome,{type:"application/json"}); }catch(e){}
+    if(arq && navigator.canShare && navigator.canShare({files:[arq]})){
+      navigator.share({files:[arq],title:nome}).catch(function(){ caixa(txt); });
+      return;
+    }
+    try{
+      var a=document.createElement("a");
+      a.href=URL.createObjectURL(new Blob([txt],{type:"application/json"}));
+      a.download=nome; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(function(){ caixa(txt); },800);
+      return;
+    }catch(e){}
+    caixa(txt);
+  });
+  function caixa(txt){
+    if(document.getElementById("dumpCaixa")) return;
+    var box=document.createElement("div");
+    box.id="dumpCaixa";
+    box.style.cssText="position:fixed;inset:4%;z-index:100000;background:#fff;border:2px solid #8a1c1c;border-radius:10px;padding:8px;display:flex;flex-direction:column;gap:6px";
+    var ta=document.createElement("textarea");
+    ta.value=txt;
+    ta.style.cssText="flex:1;width:100%;font:11px/1.3 monospace;border:1px solid #ccc;border-radius:6px;padding:6px";
+    var linha=document.createElement("div");
+    linha.style.cssText="display:flex;gap:6px";
+    var bc=document.createElement("button");
+    bc.textContent="Copiar tudo";
+    bc.style.cssText="flex:1;background:#8a1c1c;color:#fff;border:0;border-radius:8px;padding:10px;font:600 13px system-ui,sans-serif";
+    bc.onclick=function(){
+      ta.focus(); ta.select();
+      if(navigator.clipboard && navigator.clipboard.writeText){
+        navigator.clipboard.writeText(ta.value).then(function(){ bc.textContent="Copiado"; },function(){ bc.textContent="Selecione e copie"; });
+      } else { try{ document.execCommand("copy"); bc.textContent="Copiado"; }catch(e){ bc.textContent="Selecione e copie"; } }
+    };
+    var bf=document.createElement("button");
+    bf.textContent="Fechar";
+    bf.style.cssText="background:#eee;color:#333;border:0;border-radius:8px;padding:10px 14px;font:600 13px system-ui,sans-serif";
+    bf.onclick=function(){ box.remove(); };
+    linha.appendChild(bc); linha.appendChild(bf);
+    box.appendChild(ta); box.appendChild(linha);
+    document.body.appendChild(box);
+  }
+})();
+</script>
+<div style="display:none"><button id="verResumo2" style="background:#0b4a44;color:#fff;border:0;border-radius:10px;padding:11px 14px;font:600 13px system-ui,sans-serif;box-shadow:0 2px 10px rgba(0,0,0,.35)">Ver resumo</button></div>
+<script>
+(function(){
+function desc(o,pre,L,d){if(d>4||L.length>140)return;if(Array.isArray(o)){L.push(pre+"lista com "+o.length+" item(ns)");if(o.length)desc(o[0],pre+"  ",L,d+1);return;}if(o&&typeof o==="object"){var ks=Object.keys(o);L.push(pre+"campos: "+ks.slice(0,14).join(", ")+(ks.length>14?" (+"+(ks.length-14)+")":""));ks.slice(0,14).forEach(function(k){var v=o[k];if(Array.isArray(v))L.push(pre+"  "+k+" = lista de "+v.length);else if(v&&typeof v==="object")L.push(pre+"  "+k+" = objeto, "+Object.keys(v).length+" campos");else{var s=String(v===null||v===undefined?"":v);if(s)L.push(pre+"  "+k+" = "+s.slice(0,50));}});}}
+function idbMapa(){return new Promise(function(res){var L=[];if(!window.indexedDB||!indexedDB.databases){L.push("IndexedDB: nao consigo listar");res(L);return;}indexedDB.databases().then(function(lista){L.push("BANCOS IndexedDB: "+lista.length);var rest=lista.length;if(!rest){res(L);return;}lista.forEach(function(info){var nome=info&&info.name;if(!nome){if(--rest===0)res(L);return;}var req=indexedDB.open(nome);req.onerror=function(){L.push("# "+nome+": erro");if(--rest===0)res(L);};req.onsuccess=function(){var db=req.result,lojas=[];try{lojas=Array.prototype.slice.call(db.objectStoreNames);}catch(e){}L.push("");L.push("# banco "+nome+" ("+lojas.length+" tabela(s))");if(!lojas.length){try{db.close();}catch(e){}if(--rest===0)res(L);return;}var pend=lojas.length,tx;try{tx=db.transaction(lojas,"readonly");}catch(e){try{db.close();}catch(e2){}L.push("  erro");if(--rest===0)res(L);return;}lojas.forEach(function(s){var c;try{c=tx.objectStore(s).getAll();}catch(e){L.push("  "+s+": erro");if(--pend===0){try{db.close();}catch(e2){}if(--rest===0)res(L);}return;}c.onsuccess=function(){var arr=c.result||[];L.push("  tabela "+s+": "+arr.length+" registro(s)");arr.slice(0,3).forEach(function(r,ix){L.push("");L.push("  -- registro "+(ix+1)+" --");desc(r,"    ",L,0);});if(--pend===0){try{db.close();}catch(e2){}if(--rest===0)res(L);}};c.onerror=function(){L.push("  "+s+": erro");if(--pend===0){try{db.close();}catch(e2){}if(--rest===0)res(L);}};});};});}).catch(function(e){L.push("IndexedDB erro");res(L);});});}
+function mapa(){var L=["ORIGEM: "+location.hostname.slice(0,8)];var n=localStorage.length;L.push("CHAVES localStorage: "+n);for(var i=0;i<n;i++){var k=localStorage.key(i),v=localStorage.getItem(k);L.push("");L.push("* "+k+"  ("+v.length+" caracteres)");var o=null;try{o=JSON.parse(v);}catch(e){}if(o)desc(o,"   ",L,0);}if(!n)L.push("(localStorage vazio)");return L;}
+document.getElementById("verResumo2").addEventListener("click",function(){if(document.getElementById("res2"))return;var box=document.createElement("div");box.id="res2";box.style.cssText="position:fixed;inset:3%;z-index:100002;background:#fff;border:2px solid #0b4a44;border-radius:10px;padding:10px;display:flex;flex-direction:column;gap:8px";var pre=document.createElement("pre");pre.textContent="lendo...";pre.style.cssText="flex:1;overflow:auto;margin:0;font:13px/1.45 ui-monospace,monospace;white-space:pre-wrap;color:#111";var bf=document.createElement("button");bf.textContent="Fechar";bf.style.cssText="background:#0b4a44;color:#fff;border:0;border-radius:8px;padding:12px;font:600 14px system-ui,sans-serif";bf.onclick=function(){box.remove();};box.appendChild(pre);box.appendChild(bf);document.body.appendChild(box);var base=mapa();idbMapa().then(function(L2){pre.textContent=base.concat([""]).concat(L2).join("\n");});});
+})();
 </script>
 </body>
 </html>
