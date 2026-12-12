@@ -2026,6 +2026,8 @@ function validarImport(o){
 function aplicarImport(o){
  const err=validarImport(o); if(err){impErro(err);return;}
  const id=String(o.empresa.id_empresa||o.empresa.nome).replace(/[^A-Za-z0-9]/g,"_").slice(0,40);
+ /* avaliadores da equipe vêm no arquivo da empresa e entram no cadastro deste aparelho */
+ try{if(Array.isArray(o.avaliadores)){const L=avalLista();o.avaliadores.forEach(n=>{n=String(n||"").trim();if(n&&!L.some(x=>norm(x)===norm(n)))L.push(n);});lsSet(APPKEY+"_avaliadores",L);}}catch(e){}
  EMPID=id; lsSet(APPKEY+"_atual",id); lsSet(KEYD(),o); DADOS=o;
  fichas=preCarregar(); migrarIlum(); migrarEPIs(); lsSet(KEYF(),fichas);
  idxPut({id:id,nome:o.empresa.nome||"",fantasia:o.empresa.fantasia||"",cidade:o.empresa.cidade||"",
@@ -5214,7 +5216,7 @@ async function exportarFotosZip(){
    já aplicada, assinaturas e a planilha de legendas. Cada arquivo leva o nome da
    empresa, de quem coletou, a data e a hora. O envio usa o compartilhamento do
    Android (Drive, WhatsApp); se o aparelho não permitir, baixa um ZIP.           */
-const APP_VERSAO="2.7.0";
+const APP_VERSAO="2.7.1";
 const APP_DATA="11/12/2026";
 try{document.getElementById("hver").textContent="v"+APP_VERSAO;}catch(e){}
 function aparelho(){let v=lsGet(APPKEY+"_aparelho",null);
