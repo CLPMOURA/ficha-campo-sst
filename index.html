@@ -101,7 +101,12 @@ dialog .dh{background:var(--azul);color:#fff;padding:10px 14px;font-weight:600}
 dialog .dc{padding:12px 14px;max-height:70vh;overflow:auto}
 dialog textarea{min-height:240px;font-family:monospace;font-size:12px;background:#fff}
 dialog .df{padding:10px 14px;display:flex;gap:8px;border-top:1px solid var(--linha)}
-@media print{header,.tabs,.setorsel,.bar,.noprint{display:none!important}body{background:#fff;padding:0}.card{break-inside:avoid}}
+@media print{header,.tabs,.setorsel,.bar,.noprint{display:none!important}body{background:#fff;padding:0}.card{break-inside:avoid}
+body.relon>*:not(#relger){display:none!important}#relger{position:static!important;overflow:visible!important}#relger .rgbar{display:none!important}}
+#relger{position:fixed;inset:0;z-index:9999;background:#fff;overflow:auto;padding:16px;color:#1c2733;font-size:14px}
+#relger h1{font-size:19px;color:var(--azul);margin:0 0 4px}#relger .rgit{border:1px solid var(--linha);border-radius:10px;padding:10px 12px;margin:10px 0;break-inside:avoid}
+#relger .rgit h3{margin:0 0 6px;font-size:15px;color:var(--azul)}#relger .rgfo{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}#relger .rgfo img{width:48%;max-height:240px;object-fit:cover;border-radius:6px}
+#relger .rgbar{position:sticky;top:-16px;background:#fff;display:flex;gap:8px;padding:6px 0 10px;margin-bottom:8px;border-bottom:1px solid var(--linha)}
 </style>
 </head>
 <body>
@@ -438,7 +443,7 @@ function reconciliar(){
 let atual=null;
 let aba="inicio";
 
-const ABAS=[["ident","Identificação"],["amb","Ambiente de trabalho"],["cond","Altura e confinado"],["nr24","NR-24 (empresa)"],["pae","PAE (unidade)"],["aft","Apontamentos AFT"],["achados","Achados de campo"],["riscos","Riscos (SGG)"],
+const ABAS=[["ident","Identificação"],["amb","Ambiente de trabalho"],["cond","Altura e confinado"],["nr24","NR-24 (empresa)"],["pae","PAE (unidade)"],["aft","Apontamentos AFT"],["achados","Observações ao gestor"],["riscos","Riscos (SGG)"],
  ["orient","Orientação técnica"],["plano","Plano de ação"],["ergo","Ergonomia/AEP"],["fisicos","Físicos"],["quimicos","Químicos"],["qui","Triagem química"],["quiuso","Produtos em uso"],
  ["biologicos","Biológicos"],["biosit","Biológicos por situação"],["acidente","Acidente/Ambiente"],["oitiva","Oitiva"],["fotos","Fotos"],
  ["aet","Gatilhos AET"],["ca","Tabela de CA"],["a14","Anexo 14 (escritório)"],["conf","Conferência"],["resumo","Resumo"],["parecer","Parecer"]];
@@ -677,7 +682,7 @@ function viewSetor(){
   ["biosit","Biológicos",c.bio,"por situação",["bio"]],
   ["fotos","Fotos",c.fotos,"evidências do setor",[]],
   ["amb","Ambiente","","dimensões, piso, máquinas",[]],
-  ["achados","Achados","","o que tratar na hora",[]],
+  ["achados","Observações ao gestor",(achados()||[]).length,"quase acidente, correção rápida, relatório",[]],
   ["oitiva","Ouvir trabalhador",c.oitiva,"relato e percepção de risco",[]],
   ["ident","Identificação","","setor, cargos, jornada",[]]];
  const algum=Object.keys(g.itens).some(k=>g.itens[k]);
@@ -1095,27 +1100,62 @@ function maqLista(){
 }
 function achados(){const v=lsGet(APPKEY+"_ach_"+(EMPID||"x"),null);return Array.isArray(v)?v:[];}
 function achadosSet(a){lsSet(APPKEY+"_ach_"+(EMPID||"x"),a);}
-const ACH_ENC=["Resolver de imediato","Curto prazo","Não resolvido — tratar no PGR"];
+const ACH_ENC=["Risco grave — correção exigida na hora","Resolver de imediato","Curto prazo","Não resolvido — tratar no PGR"];
+const ACH_TIPO=["Quase acidente","Condição insegura","Ato inseguro","Boa prática"];
 const ACH_SIT=["Apenas relatado","Resolvido durante a visita"];
 function viewAchados(){
- return '<div class="card"><h2>Achados de campo</h2>'+
+ return '<div class="card"><h2>Observações ao gestor</h2>'+
   '<div class="aft"><div class="t">Fora do PGR</div>'+
   '<p class="muted" style="margin:0;font-size:12.5px;color:#5a4300">Registro livre do que foi observado e não se enquadra num risco do inventário. '+
-  'Gera relatório próprio ao empregador, para tratativa imediata. <strong>Não entra no PGR nem no plano de ação.</strong></p></div>'+
-  '<p class="hint">Vale para a unidade inteira. O setor é opcional — muita coisa não é de setor nenhum.</p>'+
-  '<div class="ach-slot"></div></div>';
+  'Quase acidente, correção rápida, risco grave que exige correção na hora, ou algo ligado a um risco que você queira levar ao gestor. Gera um relatório próprio, separado do PGR.</p></div>'+
+  '<p class="hint">Fale pelo microfone e fotografe. Vale para a unidade inteira; setor e risco são opcionais.</p>'+
+  '<div class="ach-slot"></div>'+
+  '<button class="btn primary" style="width:100%;min-height:56px;margin-top:12px" onclick="relGestor()">Gerar relatório para o gestor</button></div>';
 }
+/* relatório ao gestor: montado no próprio celular, para imprimir ou salvar em PDF */
+async function relGestor(){
+ salvar(false);
+ const A=achados().filter(x=>x&&(String(x.texto||"").trim()||String(x.local||"").trim()||(x.fotos||[]).length));
+ if(!A.length){toast("Registre ao menos uma observação antes.");return;}
+ const emp=(atual&&atual.ident.empresa)||((idxGet().find(x=>x.id===EMPID)||{}).nome)||"Empresa";
+ const av=aparelho().nome||"", rt=(atual&&atual.ident.resp)||rtPadrao().nome, reg=(atual&&atual.ident.registro)||rtPadrao().registro;
+ const ordem=e=>{const i=ACH_ENC.indexOf(e);return i<0?9:i;};
+ const L=A.slice().sort((a,b)=>ordem(a.enc)-ordem(b.enc));
+ let d=document.getElementById("relger"); if(d)d.remove();
+ d=document.createElement("div"); d.id="relger";
+ d.innerHTML='<div class="rgbar"><button class="btn primary" onclick="window.print()">Imprimir / salvar PDF</button><button class="btn ghost" onclick="relFechar()">Fechar</button></div><p class="muted">Montando o relatório…</p>';
+ document.body.appendChild(d); document.body.classList.add("relon"); window.scrollTo(0,0);
+ const urls=[]; let h='<h1>Relatório de observações de campo</h1>'+
+  '<p style="margin:0"><b>'+esc(emp)+'</b></p><p class="muted" style="margin:2px 0 10px">Visita em '+esc(isoParaBR(hoje())||hoje())+(av?(' · avaliado por '+esc(av)):'')+'</p>'+
+  '<p>Este relatório reúne o que foi observado durante a visita e merece atenção da gestão, como situações de quase acidente, condições que podem ser corrigidas de imediato e pontos que exigiram correção na hora. Ele é independente do PGR e não o substitui.</p>';
+ const grave=L.filter(x=>x.enc===ACH_ENC[0]).length, res=L.filter(x=>x.sit==="Resolvido durante a visita").length;
+ h+='<p class="muted">'+L.length+' observação(ões)'+(grave?(' · <b style="color:var(--vermelho)">'+grave+' com correção exigida na hora</b>'):'')+(res?(' · '+res+' resolvida(s) durante a visita'):'')+'</p>';
+ for(let i=0;i<L.length;i++){const x=L[i];
+  const lin=(r,v)=>v?('<p style="margin:2px 0"><b>'+r+':</b> '+esc(v)+'</p>'):'';
+  let fo='';
+  for(const fp of (x.fotos||[])){try{const b=await fotoJPEG(fp,1400);if(b){const u=URL.createObjectURL(b);urls.push(u);fo+='<img src="'+u+'" alt="">';}}catch(e){}}
+  h+='<div class="rgit"><h3>'+(i+1)+'. '+esc(x.tipo||"Observação")+(x.enc===ACH_ENC[0]?' <span style="color:var(--vermelho)">· correção exigida na hora</span>':'')+'</h3>'+
+   lin("Onde",[x.local,x.setor].filter(Boolean).join(" · "))+
+   '<p style="margin:4px 0;white-space:pre-wrap">'+esc(x.texto||"")+'</p>'+
+   lin("Risco relacionado",x.risco)+lin("Encaminhamento",x.enc)+lin("Situação",x.sit)+lin("Base normativa",x.base)+
+   (fo?'<div class="rgfo">'+fo+'</div>':'')+'</div>';}
+ h+='<div style="margin-top:28px;break-inside:avoid"><div style="border-top:1px solid #333;width:70%;margin:40px auto 4px"></div>'+
+  '<p style="text-align:center;margin:0"><b>'+esc(rt||"Responsável técnico")+'</b>'+(reg?('<br>'+esc(reg)):'')+'</p></div>';
+ d.innerHTML='<div class="rgbar"><button class="btn primary" onclick="window.print()">Imprimir / salvar PDF</button><button class="btn ghost" onclick="relFechar()">Fechar</button></div>'+h;
+ d._urls=urls;
+}
+function relFechar(){const d=document.getElementById("relger");if(d){(d._urls||[]).forEach(u=>{try{URL.revokeObjectURL(u);}catch(e){}});d.remove();}document.body.classList.remove("relon");}
 function achLista(){
  const arr=achados();
  const w=document.createElement("div");
  const grava=()=>achadosSet(arr);
  function dr(){
   w.innerHTML="";
-  if(!arr.length){const p=document.createElement("p");p.className="muted";p.textContent="Nenhum achado registrado.";w.appendChild(p);}
+  if(!arr.length){const p=document.createElement("p");p.className="muted";p.textContent="Nenhuma observação registrada ainda.";w.appendChild(p);}
   arr.forEach((it,i)=>{
    const r=document.createElement("div"); r.className="row";
    const top=document.createElement("div"); top.className="top";
-   const t=document.createElement("span"); t.className="ttl"; t.textContent="Achado "+(i+1);
+   const t=document.createElement("span"); t.className="ttl"; t.textContent="Observação "+(i+1);
    const del=document.createElement("button"); del.className="btn del"; del.textContent="remover";
    del.onclick=()=>{arr.splice(i,1);grava();dr();setTimeout(attachTools,0);};
    top.appendChild(t); top.appendChild(del); r.appendChild(top);
@@ -1143,8 +1183,10 @@ function achLista(){
      d.appendChild(b);});
     r.appendChild(d);
    };
+   grupo("Tipo","tipo",ACH_TIPO);
+   {const e=cmp("Risco relacionado (opcional)","risco","input","ex.: queda de altura, choque elétrico");e.setAttribute("list","agentes");}
    grupo("Encaminhamento","enc",ACH_ENC);
-   if(it.enc===ACH_ENC[2]){
+   if(it.enc===ACH_ENC[3]){
     const av=document.createElement("p"); av.className="hint";
     av.style.cssText="margin:-2px 0 6px;color:#8a5a00";
     av.textContent="Marcado para virar risco do PGR. O risco em si a gente identifica depois, fora de campo — aqui basta deixar marcado e, se souber, indicar o setor.";
@@ -1861,7 +1903,7 @@ function exportarSGG(){salvar(false);
    empresa_informada_em_campo:(function(){const d=empInfo();return (emBrancoAtual()&&d.nome)?Object.assign({_nota:"Empresa ainda sem cadastro no SGG; dados informados em campo. Conferir antes de cadastrar."},d):undefined;})(),
    achados_de_campo:(function(){const A=achados().filter(x=>x&&(String(x.texto||"").trim()||String(x.local||"").trim()));
      return A.length?{_nota:"Registro livre da visita para relatorio proprio ao empregador, para tratativa imediata. NAO integra o PGR nem o plano de acao, e nao deve ser lancado no SGG.",
-       itens:A.map(x=>({observado:x.texto||"",local:x.local||"",setor:x.setor||undefined,
+       itens:A.map(x=>({observado:x.texto||"",tipo:x.tipo||undefined,risco_relacionado:x.risco||undefined,local:x.local||"",setor:x.setor||undefined,
          encaminhamento:x.enc||undefined,situacao:x.sit||undefined,base_normativa:x.base||undefined,
          para_tratar_no_pgr:(x.enc==="Não resolvido — tratar no PGR")?true:undefined,
          fotos:(x.fotos||[]).length||undefined}))}:undefined;})(),
@@ -5444,7 +5486,7 @@ async function exportarFotosZip(){
    já aplicada, assinaturas e a planilha de legendas. Cada arquivo leva o nome da
    empresa, de quem coletou, a data e a hora. O envio usa o compartilhamento do
    Android (Drive, WhatsApp); se o aparelho não permitir, baixa um ZIP.           */
-const APP_VERSAO="2.14.0";
+const APP_VERSAO="2.15.0";
 const APP_DATA="12/12/2026";
 try{document.getElementById("hver").textContent="v"+APP_VERSAO;}catch(e){}
 function aparelho(){let v=lsGet(APPKEY+"_aparelho",null);
@@ -5773,7 +5815,8 @@ const MANUAL=[
  "<ul><li><b>No topo, o setor</b>: o nome do setor (setor criado em campo tem o nome escrito ali; o que vem do SGG já vem com nome) e <b>Como é o ambiente</b>: tipo, piso, paredes e cobertura, com o botão <b>Mais do ambiente</b> para o resto.</li>"+
  "<li><b>Outro setor</b>: toque em <b>+ Setor</b>, na barra de baixo. Ele abre já pedindo o nome. Para passar de um setor a outro, use a caixa no alto da tela.</li>"+
  "<li><b>O que existe neste setor</b>: toque no que há ali (ruído, calor, AEP…). O app mostra em laranja o que foi marcado e ainda não tem registro.</li>"+
- "<li><b>Coletar</b>: botões grandes para Medições, AEP, Fotos, Ambiente, Acidente, Químicos, Biológicos, Achados, Ouvir trabalhador e Identificação.</li>"+
+ "<li><b>Coletar</b>: botões grandes para Medições, AEP, Fotos, Ambiente, Acidente, Químicos, Biológicos, Observações ao gestor, Ouvir trabalhador e Identificação.</li>"+
+ "<li><b>Observações ao gestor</b>: quase acidente, correção rápida, risco grave que exige correção na hora, ou algo ligado a um risco. Fale e fotografe; no fim, <b>Gerar relatório para o gestor</b> monta o relatório com as fotos, para imprimir ou salvar em PDF.</li>"+
  "<li><b>Medições em andamento e retornos</b>: registre com quem ficou o dosímetro e a hora, ou o que ficou para outro dia.</li>"+
  "<li><b>EPI e EPC do setor</b>: anote o que viu em uso, mesmo sem saber o risco.</li>"+
  "<li><b>Medidas de controle já implementadas</b>: o que a empresa já faz (treinamento, procedimento, pausas, manutenção).</li>"+
