@@ -123,6 +123,7 @@ dialog .df{padding:10px 14px;display:flex;gap:8px;border-top:1px solid var(--lin
 <div class="dc">
 <p class="muted" id="verinfo" style="margin:0 0 10px"></p>
 <button class="btn primary" style="width:100%;margin-bottom:8px" onclick="buscarAtualizacao()">Buscar atualização do app</button>
+<button class="btn ghost" style="width:100%;margin-bottom:8px" onclick="fecharMais();abrirJuntar()">Juntar coleta de outro aparelho</button>
 <button class="btn ghost" style="width:100%;margin-bottom:8px" onclick="fecharMais();exportarSGG()">Arquivo SGG (só os dados)</button>
 <button class="btn ghost" style="width:100%;margin-bottom:8px" onclick="fecharMais();exportarFotosZip()">Fotos SGG (ZIP)</button>
 <button class="btn ghost" style="width:100%;margin-bottom:8px" onclick="fecharMais();exportar()">Backup das fichas</button>
@@ -5023,7 +5024,7 @@ async function exportarFotosZip(){
    já aplicada, assinaturas e a planilha de legendas. Cada arquivo leva o nome da
    empresa, de quem coletou, a data e a hora. O envio usa o compartilhamento do
    Android (Drive, WhatsApp); se o aparelho não permitir, baixa um ZIP.           */
-const APP_VERSAO="2.2.0";
+const APP_VERSAO="2.3.0";
 const APP_DATA="11/12/2026";
 try{document.getElementById("hver").textContent="v"+APP_VERSAO;}catch(e){}
 function aparelho(){let v=lsGet(APPKEY+"_aparelho",null);
@@ -5054,6 +5055,7 @@ function fotosTodas(){
 }
 async function enviarColeta(){
  salvar(false);
+ try{document.querySelector("#envdlg .dh").textContent="Enviar coleta";}catch(e){}
  if(!fichas||!fichas.length){toast("Nada a enviar: nenhum setor nesta empresa.");return;}
  if(!aparelho().nome){ if(!trocarAparelho())return; }
  const body=document.getElementById("envbody"),foot=document.getElementById("envfoot"),dlg=document.getElementById("envdlg");
@@ -5071,7 +5073,7 @@ async function enviarColeta(){
   const chaves={};
   for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);
    if(!k||k.indexOf(APPKEY)!==0)continue;
-   if(/_bkp_|_idx$|_atual$|_onde$/.test(k))continue;
+   if(/_bkp_|_prejuncao_|_idx$|_atual$|_onde$/.test(k))continue;
    if(outras.some(id=>k.slice(-id.length)===id))continue;
    try{chaves[k]=JSON.parse(localStorage.getItem(k));}catch(e){chaves[k]=localStorage.getItem(k);} }
   const arquivos=[];
@@ -5145,6 +5147,143 @@ async function pacoteZip(){
  try{const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=nome;document.body.appendChild(a);a.click();a.remove();
   marcarEnvio("ZIP baixado");toast("ZIP na pasta Downloads do aparelho: "+nome);}
  catch(e){toast("Não foi possível baixar o ZIP neste navegador.");}
+}
+/* ==================== JUNTAR COLETA DE OUTRO APARELHO ====================
+   Recebe os arquivos do pacote que o outro aparelho enviou (dados, legendas e fotos)
+   e soma ao que está aqui. Nada é apagado: listas são somadas sem repetir, o que
+   está em branco aqui é preenchido, e o que os dois preencheram diferente fica
+   como está neste aparelho e aparece no relatório. Dá para desfazer.            */
+function jChave(o){return JSON.stringify(o,function(k,v){return (k==="_por"||k==="src")?undefined:v;});}
+function jLerTexto(f){return new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>res(String(r.result||""));r.onerror=()=>rej(r.error);r.readAsText(f);});}
+function jLerURL(f){return new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>res(String(r.result||""));r.onerror=()=>rej(r.error);r.readAsDataURL(f);});}
+function abrirJuntar(){
+ const tem=!!localStorage.getItem(APPKEY+"_prejuncao_"+(EMPID||""));
+ document.getElementById("envbody").innerHTML='<p style="margin:0 0 8px"><strong>Juntar a coleta de outro aparelho</strong></p>'+
+  '<p class="muted" style="margin:0 0 10px">Selecione <b>todos</b> os arquivos que o outro aparelho enviou desta empresa: o arquivo de dados, o de legendas e as fotos. O que está neste aparelho não é apagado.</p>'+
+  '<label class="btn primary" style="width:100%;text-align:center">Selecionar os arquivos recebidos<input type="file" multiple hidden onchange="juntarArquivos(Array.from(this.files))"></label>'+
+  (tem?'<button class="btn ghost" style="width:100%;margin-top:10px" onclick="desfazerJuncao()">Desfazer a última junção</button>':'');
+ document.getElementById("envfoot").innerHTML='<button class="btn del" onclick="document.getElementById(\'envdlg\').close()">Fechar</button>';
+ const d=document.getElementById("envdlg"),dh=d.querySelector(".dh");
+ if(dh){dh.textContent="Juntar coleta";d.addEventListener("close",()=>{dh.textContent="Enviar coleta";},{once:true});}
+ if(!d.open)d.showModal();
+}
+function desfazerJuncao(){
+ const k=APPKEY+"_prejuncao_"+(EMPID||""),v=localStorage.getItem(k); if(!v)return;
+ if(!confirm("Voltar as fichas desta empresa para como estavam antes da última junção?"))return;
+ try{localStorage.setItem(KEYF(),v);localStorage.removeItem(k);}catch(e){toast("Não consegui desfazer.");return;}
+ try{document.getElementById("envdlg").close();}catch(e){}
+ carregarEmpresa(EMPID);boot();toast("Junção desfeita.");
+}
+function jSomar(dst,src,key,quem,rel){
+ const L=(src&&src[key])||[]; if(!Array.isArray(L)||!L.length)return;
+ if(!Array.isArray(dst[key]))dst[key]=[];
+ L.forEach(it=>{ if(it==null)return;
+  if(dst[key].some(x=>jChave(x)===jChave(it)))return;
+  if(typeof it==="object")it._por=quem; dst[key].push(it); rel.somados++; });
+}
+function jFicha(dst,inc,quem,rel){
+ const nomeS=dst.ident.setor||"(setor)";
+ ["ilum","quimicos","quimicosUso","biologicos","oitiva","fotos","pendMed","ges","funcFora","aeps","turnos","acidFotos"].forEach(k=>jSomar(dst,inc,k,quem,rel));
+ if(inc.fisicos){if(!dst.fisicos)dst.fisicos={};Object.keys(inc.fisicos).forEach(k=>jSomar(dst.fisicos,inc.fisicos,k,quem,rel));}
+ /* funcionários fora da lista passam a valer aqui também */
+ (inc.funcFora||[]).forEach(x=>{if(!dst.funcionarios)dst.funcionarios=[];if(!dst.funcionarios.some(f=>norm(f.nome)===norm(x.nome)))dst.funcionarios.push(x);});
+ /* EPI e EPC do setor */
+ if(inc.epiSetor){if(!dst.epiSetor)dst.epiSetor={epis:[],epcs:[]};
+  ["epis","epcs"].forEach(k=>(inc.epiSetor[k]||[]).forEach(e=>{const n=norm(typeof e==="object"?e.nome:e);
+   if(!(dst.epiSetor[k]=dst.epiSetor[k]||[]).some(x=>norm(typeof x==="object"?x.nome:x)===n)){dst.epiSetor[k].push(e);rel.somados++;}}));}
+ /* riscos */
+ (inc.riscos||[]).forEach(r=>{
+  if(r._tipo==="novo"){ if(!r.risco)return;
+   if(!(dst.riscos||[]).some(x=>x._tipo==="novo"&&norm(x.risco)===norm(r.risco))){r._por=quem;dst.riscos.push(r);rel.somados++;}
+   return; }
+  const i=(dst.riscos||[]).findIndex(x=>x._tipo!=="novo"&&norm(x.orig||x.risco)===norm(r.orig||r.risco));
+  if(i<0){dst.riscos.push(r);return;}
+  const loc=dst.riscos[i]; if(jChave(loc)===jChave(r))return;
+  const locMexido=loc.acao&&loc.acao!=="manter", incMexido=r.acao&&r.acao!=="manter";
+  if(incMexido&&!locMexido){r._por=quem;dst.riscos[i]=r;rel.somados++;}
+  else if(incMexido&&locMexido)rel.conflitos.push(nomeS+": risco \""+(loc.risco||loc.orig)+"\" foi alterado nos dois aparelhos");
+ });
+ /* AEP: se aqui está em branco, entra como a AEP aberta; senão vira mais uma AEP do setor */
+ const temAEP=o=>!!(o.ergoFunc||o.ergoAssinatura||(o.ergo||[]).some(x=>x&&x.s));
+ if(temAEP(inc)){
+  const a={func:inc.ergoFunc||"",assinatura:inc.ergoAssinatura||"",ergo:inc.ergo||[],fotos:inc.ergoFotos||[],data:inc.ergoData||"",_por:quem};
+  if(!temAEP(dst)){dst.ergoFunc=a.func;dst.ergoAssinatura=a.assinatura;dst.ergo=a.ergo;dst.ergoFotos=a.fotos;dst.ergoData=a.data;rel.somados++;}
+  else{const cur={func:dst.ergoFunc||"",assinatura:dst.ergoAssinatura||"",ergo:dst.ergo||[],fotos:dst.ergoFotos||[],data:dst.ergoData||""};
+   const mesma=x=>JSON.stringify(x.ergo)===JSON.stringify(a.ergo)&&norm(x.func||"")===norm(a.func);
+   if(!mesma(cur)&&!(dst.aeps||[]).some(mesma)){(dst.aeps=dst.aeps||[]).push(a);rel.somados++;}}
+ }
+ /* acidente: item a item */
+ (inc.acidente||[]).forEach((x,i)=>{const l=(dst.acidente||[])[i]; if(!x||!x.s||!l)return;
+  if(!l.s){dst.acidente[i]=x;rel.somados++;}
+  else if(JSON.stringify(l)!==JSON.stringify(x))rel.conflitos.push(nomeS+": item "+(i+1)+" de Acidente foi respondido diferente nos dois aparelhos");});
+ if(!dst.acidAssinatura&&inc.acidAssinatura)dst.acidAssinatura=inc.acidAssinatura;
+ if(!dst.acidFunc&&inc.acidFunc)dst.acidFunc=inc.acidFunc;
+ /* visão geral */
+ if(inc.geral){if(!dst.geral)dst.geral={itens:{},nota:""};if(!dst.geral.itens)dst.geral.itens={};
+  Object.keys(inc.geral.itens||{}).forEach(k=>{if(inc.geral.itens[k])dst.geral.itens[k]=true;});
+  const nt=String(inc.geral.nota||"").trim();
+  if(nt&&String(dst.geral.nota||"").indexOf(nt)<0)dst.geral.nota=(dst.geral.nota?dst.geral.nota+"\n":"")+"["+quem+"] "+nt;}
+ /* identificação e gatilhos: só preenche o que está em branco aqui */
+ Object.keys(inc.ident||{}).forEach(k=>{if(!dst.ident[k]&&inc.ident[k])dst.ident[k]=inc.ident[k];});
+ (inc.gatilhos||[]).forEach((g,i)=>{if(g&&dst.gatilhos&&!dst.gatilhos[i])dst.gatilhos[i]=g;});
+ /* blocos únicos do setor: entra o do outro aparelho só se aqui estiver vazio */
+ const vz=fichaVazia();
+ [["ambiente","Ambiente"],["amb","Ambiente (fotos)"],["cond","Altura e confinado"],["parecer","Parecer"],["aftResp","Apontamentos AFT"]].forEach(p=>{const k=p[0];
+  if(inc[k]==null)return; const vazio=dst[k]==null||jChave(dst[k])===jChave(vz[k]==null?{}:vz[k])||jChave(dst[k])==="{}";
+  if(vazio){if(jChave(inc[k])!==jChave(dst[k]==null?{}:dst[k])){dst[k]=inc[k];rel.somados++;}}
+  else if(jChave(dst[k])!==jChave(inc[k])&&jChave(inc[k])!==jChave(vz[k]==null?{}:vz[k])&&jChave(inc[k])!=="{}")rel.conflitos.push(nomeS+": "+p[1]+" preenchido nos dois aparelhos (ficou o deste)");});
+}
+async function juntarArquivos(files){
+ const body=document.getElementById("envbody"),foot=document.getElementById("envfoot");
+ const fechar='<button class="btn del" onclick="document.getElementById(\'envdlg\').close()">Fechar</button>';
+ const erro=m=>{body.innerHTML='<p style="margin:0;color:var(--vermelho)"><strong>Não juntei nada.</strong> '+esc(m)+'</p>';foot.innerHTML=fechar;};
+ try{
+  if(!EMPID||!fichas||!fichas.length){erro("Abra primeiro a empresa neste aparelho.");return;}
+  const fd=files.find(f=>/_dados.*\.txt$/i.test(f.name))||files.find(f=>/\.txt$|\.json$/i.test(f.name));
+  if(!fd){erro("Não encontrei o arquivo de dados (o que termina em _dados.txt) entre os selecionados.");return;}
+  body.innerHTML='<p style="margin:0">Lendo os arquivos…</p>';foot.innerHTML="";
+  let pac; try{pac=JSON.parse(await jLerTexto(fd));}catch(e){erro("O arquivo de dados não pôde ser lido.");return;}
+  const cc=pac&&pac.coleta_completa; const kf=cc&&Object.keys(cc).find(k=>k.indexOf("_f_")>0);
+  if(!kf||!Array.isArray(cc[kf])){erro("Este arquivo não é um pacote de coleta do app.");return;}
+  const quem=((pac.meta&&pac.meta.aparelho&&pac.meta.aparelho.nome)||"outro aparelho");
+  const empIn=norm((cc[kf][0]&&cc[kf][0].ident&&cc[kf][0].ident.empresa)||""),empAqui=norm((fichas[0].ident&&fichas[0].ident.empresa)||"");
+  if(empIn&&empAqui&&empIn!==empAqui){erro("O pacote é de outra empresa ("+((cc[kf][0].ident.empresa)||"")+"). Abra essa empresa antes de juntar.");return;}
+  /* fotos: a legenda diz qual arquivo é qual foto */
+  const mapa={}; const fc=files.find(f=>/legendas.*\.csv$/i.test(f.name));
+  if(fc){(await jLerTexto(fc)).split(/\r?\n/).slice(1).forEach(l=>{const c=l.split('";"').map(x=>x.replace(/^"|"$/g,""));if(c.length>=5&&c[4])mapa[c[0]]=c[4];});}
+  let fotosLidas=0;
+  for(const f of files){ if(!/\.jpe?g$/i.test(f.name))continue; const id=mapa[f.name]; if(!id)continue;
+   if(!FDB.map.has(id)){const d=await jLerURL(f); if(d.indexOf("data:image")===0){FDB.map.set(id,d);FDB.rev.set(d,id);if(FDB.db)idbPut(id,d);}}
+   fotosLidas++; }
+  const inc=JSON.parse(JSON.stringify(cc[kf]),fotoReviver);
+  let semFoto=0; (function conta(o){if(!o||typeof o!=="object")return;if(Array.isArray(o)){o.forEach(conta);return;}
+   if("src" in o&&o.fid&&!o.src)semFoto++; Object.keys(o).forEach(k=>conta(o[k]));})(inc);
+  /* ponto de retorno, para desfazer */
+  salvar(false);
+  const kpj=APPKEY+"_prejuncao_"+EMPID, pjAntes=localStorage.getItem(kpj);
+  try{localStorage.setItem(kpj,localStorage.getItem(KEYF()));}catch(e){}
+  const rel={somados:0,novosSetores:[],conflitos:[]};
+  inc.forEach(fi=>{ if(!fi||!fi.ident)return;
+   const dst=fichas.find(x=>x.id===fi.id)||fichas.find(x=>norm(x.ident.setor||"")===norm(fi.ident.setor||"")&&norm(x.ident.setor||""));
+   if(!dst){ if(fichas.some(x=>x.id===fi.id))fi.id="F"+Date.now()+Math.floor(Math.random()*99); fi._por=quem; fichas.push(fi); rel.novosSetores.push(fi.ident.setor||"(sem nome)"); return; }
+   jFicha(dst,fi,quem,rel); });
+  /* achados da visita */
+  const ka=Object.keys(cc).find(k=>k.indexOf("_ach_")>0);
+  if(ka&&Array.isArray(cc[ka])){const A=achados();let n=0;JSON.parse(JSON.stringify(cc[ka]),fotoReviver).forEach(x=>{if(!A.some(y=>jChave(y)===jChave(x))){x._por=quem;A.push(x);n++;}});if(n){achadosSet(A);rel.somados+=n;}}
+  lsSet(KEYF(),fichas);
+  /* junção que não trouxe nada novo não pode apagar o ponto de retorno da anterior */
+  if(!rel.somados&&!rel.novosSetores.length){try{if(pjAntes)localStorage.setItem(kpj,pjAntes);else localStorage.removeItem(kpj);}catch(e){}}
+  const idAtual=atual&&atual.id; const fa=fichas.find(x=>x.id===idAtual)||fichas[0];
+  atual=JSON.parse(JSON.stringify(fa,fotoReplacer),fotoReviver);
+  try{renderSetorSel();}catch(e){} renderTabs();render();
+  body.innerHTML='<p style="margin:0 0 8px"><strong>Coleta de '+esc(quem)+' juntada.</strong></p>'+
+   '<table class="sum"><tr><th>Registros somados</th><td>'+rel.somados+'</td></tr>'+
+   '<tr><th>Setores novos</th><td>'+(rel.novosSetores.length?esc(rel.novosSetores.join(", ")):"nenhum")+'</td></tr>'+
+   '<tr><th>Fotos recebidas</th><td>'+fotosLidas+(semFoto?(' <span style="color:var(--vermelho)">('+semFoto+' sem o arquivo: selecione também as fotos e junte de novo)</span>'):'')+'</td></tr></table>'+
+   (rel.conflitos.length?('<div class="card" style="background:#fff7e6;border-color:var(--laranja);margin:10px 0 0"><strong>Confira ('+rel.conflitos.length+')</strong><p class="muted" style="margin:4px 0">Ficou valendo o que estava neste aparelho:</p>'+rel.conflitos.map(c=>'<div class="listed"><span>'+esc(c)+'</span></div>').join("")+'</div>'):'')+
+   '<p class="muted" style="margin:10px 0 0">NR-24 e PAE do outro aparelho não entram na junção. Se algo ficou errado, use Desfazer.</p>';
+  foot.innerHTML='<button class="btn ghost" onclick="desfazerJuncao()">Desfazer</button>'+fechar;
+ }catch(e){erro(String(e&&e.message||e));}
 }
 /* ---- atualização do app em campo ---- */
 async function buscarAtualizacao(){
