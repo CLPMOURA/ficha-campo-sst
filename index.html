@@ -124,6 +124,7 @@ dialog .df{padding:10px 14px;display:flex;gap:8px;border-top:1px solid var(--lin
 <p class="muted" id="verinfo" style="margin:0 0 10px"></p>
 <button class="btn primary" style="width:100%;margin-bottom:8px" onclick="fecharMais();abrirManual()">Como usar (manual)</button>
 <button class="btn ghost" style="width:100%;margin-bottom:8px" onclick="buscarAtualizacao()">Buscar atualização do app</button>
+<button class="btn ghost" style="width:100%;margin-bottom:8px" onclick="fecharMais();empEditar()">Dados da empresa</button>
 <button class="btn ghost" style="width:100%;margin-bottom:8px" onclick="fecharMais();abrirJuntar()">Juntar coleta de outro aparelho</button>
 <button class="btn ghost" style="width:100%;margin-bottom:8px" onclick="fecharMais();exportarSGG()">Arquivo SGG (só os dados)</button>
 <button class="btn ghost" style="width:100%;margin-bottom:8px" onclick="fecharMais();exportarFotosZip()">Fotos SGG (ZIP)</button>
@@ -332,7 +333,7 @@ function riscoNovo(){return{_tipo:"novo",acao:"novo",orig:"",risco:"",func:"",ti
  fontes:[],tempo_tipo:"Habitual/Permanente",tempo_det:"",quant:{},sev:"",prob:"",eficacia_epi:"",eficacia_epc:"",
  epis:[],epcs:[],medidas:[],observacoes:"",ap:"Não",gfip:"",fae:"",insal_grau:"N.A.",insal_pct:"0",peric_grau:"N.A."};}
 function fichaVazia(){return{id:"F"+Date.now()+Math.floor(Math.random()*99),criada:new Date().toISOString(),matriz:matrizAtual(),
- ident:{empresa:(DADOS&&DADOS.empresa?DADOS.empresa.nome:"")||"",unidade:(DADOS&&DADOS.empresa?DADOS.empresa.nome:"")||"",setor:"",ghe:"",posto:"",ntrab:"",atividade:"",descricao:"",jornada:"",data:hoje(),resp:"",registro:""},
+ ident:{empresa:(DADOS&&DADOS.empresa?DADOS.empresa.nome:"")||(typeof empInfo==="function"?empInfo().nome:"")||"",unidade:(DADOS&&DADOS.empresa?DADOS.empresa.nome:"")||(typeof empInfo==="function"?empInfo().nome:"")||"",setor:"",ghe:"",posto:"",ntrab:"",atividade:"",descricao:"",jornada:"",data:hoje(),resp:"",registro:""},
  sgg:{id_avaliacao:"",data:"",data_validade:""},aft:[],aftResp:{},turnos:[],funcionarios:[],riscos:[],
  ergoFunc:"",acidFunc:"",ergoAssinatura:"",acidAssinatura:"",ergoFotos:[],acidFotos:[],
  contexto:{epc:[],epi:[],tempo:"Habitual/Permanente",fontes:""},
@@ -622,7 +623,7 @@ function viewSetor(){
  SUG.length=0;
  const g=geral(),c=contaSetor();
  const falta=GERAL.filter(x=>g.itens[x[0]]&&!c[x[0]]).map(x=>x[1]);
- let h=avisoSubsetor()+'<div class="card">'+avaliadorHTML(true)+'<h2>'+esc(atual.ident.setor||"Setor")+'</h2>'+
+ let h=avisoSubsetor()+((emBrancoAtual()&&!String(atual.ident.empresa||"").trim())?'<div class="card" style="background:#fff7e6;border-color:var(--laranja)"><strong>Esta empresa está sem nome</strong><p class="muted" style="margin:6px 0 8px">Informe pelo menos o nome, para reconhecer a avaliação depois.</p><button class="btn primary" style="width:100%" onclick="empEditar()">Informar os dados da empresa</button></div>':'')+'<div class="card">'+avaliadorHTML(true)+'<h2>'+esc(atual.ident.setor||"Setor")+'</h2>'+
   '<p class="hint">Marque o que existe neste setor. Vira a lista do que falta avaliar aqui.'+(g.pre?' Já vieram marcados os que constam no SGG para este setor; confira.':'')+'</p>'+
   '<div style="display:flex;flex-wrap:wrap;gap:8px">'+
   GERAL.map(x=>{const on=!!g.itens[x[0]],n=c[x[0]];
@@ -1803,6 +1804,7 @@ function exportarSGG(){salvar(false);
  const out={gerado_em:new Date().toISOString().slice(0,16).replace("T"," "),
    nota:"Blocos aep_nr17, acidente_e_ambiente, medicoes_agentes_fisicos, quimicos, biologicos, oitiva_nr17, apontamentos_aft, gatilhos_aet e parecer_de_campo sao o levantamento de campo: alimentam a AEP, o PGR e os laudos, e nao sao gravados pela API. EPI vai em epis_detalhe com nome e CA separados; epis_utilizados mantem o texto para compatibilidade. Plano de acao em 5W2H (somente acoes incorporadas; propostas nao entram) e subsetores sao apoio para o PGR, nao sao gravados pelo SGG. A gravacao no SGG usa SOMENTE id_avaliacao_de_riscos + PUT_alterar/POST_incluir/DELETE_eliminar. Nº de trabalhadores, cargos, funcionários e turnos são apoio de campo e NÃO são gravados — assim mudanças no quadro (admissão, demissão, cargo/setor novo) não travam a importação.",
    setores:[],
+   empresa_informada_em_campo:(function(){const d=empInfo();return (emBrancoAtual()&&d.nome)?Object.assign({_nota:"Empresa ainda sem cadastro no SGG; dados informados em campo. Conferir antes de cadastrar."},d):undefined;})(),
    achados_de_campo:(function(){const A=achados().filter(x=>x&&(String(x.texto||"").trim()||String(x.local||"").trim()));
      return A.length?{_nota:"Registro livre da visita para relatorio proprio ao empregador, para tratativa imediata. NAO integra o PGR nem o plano de acao, e nao deve ser lancado no SGG.",
        itens:A.map(x=>({observado:x.texto||"",local:x.local||"",setor:x.setor||undefined,
@@ -1951,6 +1953,8 @@ function empCartao(e,rs){
 function viewInicio(){
  const ix=idxGet();
  if(INI_MODO==="nova")return iniNova(ix.length);
+ if(INI_MODO==="dados")return iniDados(true);
+ if(INI_MODO==="editar"&&EMPID&&atual)return iniDados(false);
  const dev=String(aparelho().nome||"").trim(), prim=dev.split(/\s+/)[0]||"";
  const L=ix.map(e=>({e:e,rs:empResumo(e.id)}));
  const vazio=x=>String(x.e.id).indexOf("branco_")===0&&!x.rs.nome&&!x.rs.comRegistro;
@@ -2016,8 +2020,8 @@ function iniNova(){
   '<button class="btn ghost" style="width:100%;margin-top:8px" onclick="colarSGG()">Usar o conteúdo colado</button></div></details>'+
   '<div id="impmsg"></div></div>'+
   '<div class="card"><h2>Empresa nova, sem dados</h2>'+
-  '<p class="hint">Começa do zero: você cria os setores e registra tudo em campo. Use quando a empresa ainda não tem nada no SGG.</p>'+
-  '<button class="btn ghost" style="width:100%;min-height:56px" onclick="empresaEmBranco()">Começar em branco</button></div>'+
+  '<p class="hint">Você informa o nome (e, se quiser, o CNPJ, que já puxa o endereço), cria os setores e registra tudo em campo. Use quando a empresa ainda não tem nada no SGG.</p>'+
+  '<button class="btn ghost" style="width:100%;min-height:56px" onclick="iniModo(\'dados\')">Informar os dados e começar</button></div>'+
   '<div class="card"><details><summary style="font-size:13px;font-weight:400;color:var(--mut)">Recuperar uma cópia de segurança</summary><div class="inner">'+
   '<p class="hint">Devolve ao aparelho as fichas de um arquivo gerado em Mais → Backup das fichas.</p>'+
   '<label class="btn ghost" style="width:100%;text-align:center">Escolher o arquivo de backup'+
@@ -2064,6 +2068,64 @@ function arqBackup(input){const f=input.files&&input.files[0];if(!f)return;const
   idxPut({id:id,nome:nome,fantasia:"(restaurado de backup)",nsetores:o.length,importado:hoje()});
   atual=JSON.parse(JSON.stringify(fichas[0]));aba="setor";boot();toast("Backup restaurado: "+o.length+" ficha(s).");};
  r.readAsText(f);input.value="";}
+/* dados da empresa informados em campo (empresa que ainda não está no SGG) */
+function empInfo(id){const o=lsGet(APPKEY+"_emp_"+(id||EMPID||""),{});return (o&&typeof o==="object")?o:{};}
+function emBrancoAtual(){return String(EMPID||"").indexOf("branco_")===0;}
+function empEditar(){if(!emBrancoAtual()){toast("Os dados desta empresa vêm do SGG.");return;}salvar(false);INI_MODO="editar";aba="inicio";boot();window.scrollTo(0,0);}
+function edCampo(id,rot,val,extra){return '<label for="'+id+'">'+rot+'</label><input id="'+id+'" data-nomic="1" value="'+esc(val||"")+'" '+(extra||"")+'>';}
+function iniDados(novo){
+ const d=novo?{}:empInfo(), nomeAtual=novo?"":((atual&&atual.ident.empresa)||d.nome||"");
+ return '<button class="btn ghost" style="margin-bottom:10px" onclick="'+(novo?"iniModo(\'nova\')":"empDadosSair()")+'">← Voltar</button>'+
+  '<div class="card"><h2>'+(novo?'Empresa nova':'Dados da empresa')+'</h2>'+
+  '<p class="hint">'+(novo?'Só o nome é obrigatório. O resto pode ser completado depois, em Mais → Dados da empresa.':'Corrija ou complete o que precisar.')+'</p>'+
+  edCampo("ed_nome","Nome da empresa (obrigatório)",nomeAtual,'placeholder="razão social ou como ela é conhecida" autocomplete="off"')+
+  '<label for="ed_cnpj">CNPJ (opcional)</label><div style="display:flex;gap:8px"><input id="ed_cnpj" data-nomic="1" inputmode="text" autocomplete="off" value="'+esc(d.cnpj||"")+'" placeholder="só os números" style="flex:1">'+
+  '<button class="btn ghost" type="button" style="flex:none" onclick="cnpjBuscar()">Buscar dados</button></div>'+
+  '<p class="muted" style="font-size:12px;margin:4px 0 0">Com internet, o botão puxa razão social, endereço e atividade pelo CNPJ.</p><div id="ed_msg"></div>'+
+  edCampo("ed_fant","Nome fantasia",d.fantasia)+
+  edCampo("ed_end","Endereço",d.endereco)+
+  '<div class="grid2"><div>'+edCampo("ed_cid","Cidade",d.cidade)+'</div><div>'+edCampo("ed_uf","UF",d.uf,'maxlength="2" style="text-transform:uppercase"')+'</div></div>'+
+  edCampo("ed_ativ","Atividade principal (CNAE)",d.atividade)+
+  edCampo("ed_contato","Quem recebeu vocês (nome e função)",d.contato)+
+  (novo?edCampo("ed_setor","Primeiro setor a avaliar","",'placeholder="ex.: Produção, Escritório, Cozinha"'):'')+
+  '<button class="btn primary" style="width:100%;min-height:56px;margin-top:14px;font-size:16px" onclick="empDadosSalvar('+(novo?'true':'false')+')">'+(novo?'Começar a avaliação':'Salvar')+'</button></div>';
+}
+function edVal(id){return ((document.getElementById(id)||{}).value||"").trim();}
+function edPor(id,v){const el=document.getElementById(id);if(el&&v)el.value=v;}
+async function cnpjBuscar(){
+ const msg=document.getElementById("ed_msg"), c=edVal("ed_cnpj").replace(/[^0-9A-Za-z]/g,"").toUpperCase();
+ const diz=(t,cor)=>{if(msg)msg.innerHTML='<p style="margin:6px 0 0;font-size:13px;color:'+cor+'">'+esc(t)+'</p>';};
+ if(c.length!==14){diz("O CNPJ tem 14 caracteres. Confira o que foi digitado.","var(--vermelho)");return;}
+ if(!navigator.onLine){diz("Sem internet agora. Preencha à mão ou busque depois.","var(--laranja)");return;}
+ diz("Buscando…","var(--mut)");
+ try{const r=await fetch("https://brasilapi.com.br/api/cnpj/v1/"+c,{cache:"no-store"});
+  if(!r.ok){diz(r.status===404?"CNPJ não encontrado. Confira os números.":"A consulta não respondeu. Preencha à mão ou tente de novo.","var(--vermelho)");return;}
+  const j=await r.json();
+  edPor("ed_nome",j.razao_social);edPor("ed_fant",j.nome_fantasia);
+  edPor("ed_end",[[j.descricao_tipo_de_logradouro,j.logradouro].filter(Boolean).join(" "),j.numero,j.complemento,j.bairro,j.cep?("CEP "+j.cep):""].filter(Boolean).join(", "));
+  edPor("ed_cid",j.municipio);edPor("ed_uf",j.uf);
+  edPor("ed_ativ",[j.cnae_fiscal,j.cnae_fiscal_descricao].filter(Boolean).join(" - "));
+  diz("Dados preenchidos. Confira antes de continuar.","var(--verde)");
+ }catch(e){diz("Não consegui consultar agora. Preencha à mão ou tente de novo.","var(--vermelho)");}
+}
+function empDadosSair(){INI_MODO="frente";aba="setor";boot();}
+function empDadosSalvar(novo){
+ const nome=edVal("ed_nome");
+ if(!nome){toast("Escreva o nome da empresa.");try{document.getElementById("ed_nome").focus();}catch(e){}return;}
+ const d={nome:nome,cnpj:edVal("ed_cnpj"),fantasia:edVal("ed_fant"),endereco:edVal("ed_end"),cidade:edVal("ed_cid"),uf:edVal("ed_uf").toUpperCase(),atividade:edVal("ed_ativ"),contato:edVal("ed_contato")};
+ if(novo){const st=edVal("ed_setor");
+  const id="branco_"+Date.now();EMPID=id;lsSet(APPKEY+"_atual",id);DADOS=null;lsSet(APPKEY+"_emp_"+id,d);
+  const f=fichaVazia();f.ident.empresa=nome;f.ident.unidade=nome;f.ident.setor=st||"Setor 1";fichas=[f];lsSet(KEYF(),fichas);
+  idxPut({id:id,nome:nome,fantasia:d.fantasia,cidade:d.cidade,uf:d.uf,nsetores:1,importado:hoje()});
+  atual=JSON.parse(JSON.stringify(f));INI_MODO="frente";aba="setor";boot();window.scrollTo(0,0);toast("Empresa criada: "+nome);return;}
+ const antes=(atual&&atual.ident.empresa)||"";
+ lsSet(APPKEY+"_emp_"+EMPID,d);
+ const troca=f=>{if(!f||!f.ident)return;if(!f.ident.unidade||f.ident.unidade===antes)f.ident.unidade=nome;f.ident.empresa=nome;};
+ (fichas||[]).forEach(troca);troca(atual);lsSet(KEYF(),fichas);salvar(false);
+ const m=idxGet().find(x=>x.id===EMPID)||{id:EMPID,importado:hoje()};
+ idxPut(Object.assign({},m,{nome:nome,fantasia:d.fantasia,cidade:d.cidade,uf:d.uf,nsetores:(fichas||[]).length}));
+ empDadosSair();toast("Dados da empresa salvos.");
+}
 function empresaEmBranco(){const id="branco_"+Date.now();
  EMPID=id;lsSet(APPKEY+"_atual",id);DADOS=null;
  const f=fichaVazia();fichas=[f];lsSet(KEYF(),fichas);
@@ -2074,7 +2136,7 @@ function removerEmpresa(id){
  const env=lsGet(APPKEY+"_envio_"+id,null);
  perguntar((env?"":"ATENÇÃO: a coleta desta empresa AINDA NÃO FOI ENVIADA. ")+"Apagar esta empresa deste aparelho? Tudo o que foi coletado nela será apagado e não dá para desfazer.",()=>remEmp(id));}
 function remEmp(id){
- try{localStorage.removeItem(APPKEY+"_f_"+id);localStorage.removeItem(APPKEY+"_d_"+id);localStorage.removeItem(APPKEY+"_bkp_"+id);localStorage.removeItem(APPKEY+"_ultenv_"+id);}catch(e){}
+ try{localStorage.removeItem(APPKEY+"_f_"+id);localStorage.removeItem(APPKEY+"_d_"+id);localStorage.removeItem(APPKEY+"_bkp_"+id);localStorage.removeItem(APPKEY+"_ultenv_"+id);localStorage.removeItem(APPKEY+"_emp_"+id);}catch(e){}
  idxSet(idxGet().filter(x=>x.id!==id));
  if(EMPID===id){EMPID=null;DADOS=null;fichas=[];atual=null;try{localStorage.removeItem(APPKEY+"_atual");}catch(e){}}
  aba="inicio";boot();}
@@ -5229,7 +5291,7 @@ async function exportarFotosZip(){
    já aplicada, assinaturas e a planilha de legendas. Cada arquivo leva o nome da
    empresa, de quem coletou, a data e a hora. O envio usa o compartilhamento do
    Android (Drive, WhatsApp); se o aparelho não permitir, baixa um ZIP.           */
-const APP_VERSAO="2.9.0";
+const APP_VERSAO="2.10.0";
 const APP_DATA="12/12/2026";
 try{document.getElementById("hver").textContent="v"+APP_VERSAO;}catch(e){}
 function aparelho(){let v=lsGet(APPKEY+"_aparelho",null);
