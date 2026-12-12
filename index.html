@@ -302,7 +302,14 @@ function respLista(){
  return out;
 }
 function respGuardar(n,r){n=String(n||"").trim();if(!n)return;const l=lsGet(APPKEY+"_resp",[])||[];
- const i=l.findIndex(x=>x.nome===n);if(i>=0)l[i].registro=r||l[i].registro;else l.push({nome:n,registro:r||""});lsSet(APPKEY+"_resp",l);RESP=respLista();}
+ const i=l.findIndex(x=>x.nome===n);if(i>=0)l[i].registro=r||l[i].registro;else l.push({nome:n,registro:r||""});lsSet(APPKEY+"_resp",l);
+ try{lsSet(APPKEY+"_rtpadrao",n);}catch(e){} RESP=respLista();}
+/* responsável técnico padrão: o último escolhido ou cadastrado neste aparelho */
+function rtPadrao(){const n=lsGet(APPKEY+"_rtpadrao","")||"";const l=lsGet(APPKEY+"_resp",[])||[];
+ const r=l.find(x=>x.nome===n)||l[0];return r?{nome:r.nome,registro:r.registro||""}:{nome:"",registro:""};}
+/* preenche o RT nos setores desta empresa que ainda estão sem ele */
+function rtNosVazios(n,r){(fichas||[]).forEach(f=>{if(f&&f.ident&&!String(f.ident.resp||"").trim()){f.ident.resp=n;f.ident.registro=r||"";}});
+ if(atual&&atual.ident&&!String(atual.ident.resp||"").trim()){atual.ident.resp=n;atual.ident.registro=r||"";}try{lsSet(KEYF(),fichas);}catch(e){}}
 const TECNICAS=["Dosimetria de ruído conforme NHO 01","Técnica conforme a NHO 01, critério NR-15 (q=5)","Quantitativa conforme a NHO 11","Avaliação de calor conforme NHO 06","Vibração de corpo inteiro conforme NHO 09","Vibração de mãos e braços conforme NHO 10","Quantitativa conforme a NHO 08"];
 const UNIDADES=["dose (%)","dB(A)","°C (IBUTG)","Lux","m/s² (aren)","m/s^1,75 (VDVR)","ppm","mg/m³"];
 const INSTR=["DOSÍMETRO DE RUÍDO CLP","Dosímetro DOS-1000 (Instrutherm)","Dosímetro Dosemax (Inlite)","Decibelímetro (Instrutherm)","Medidor de estresse térmico Itemp (Inlite)","Medidor de vibração AXPRO (Inlite)","Luxímetro (Instrutherm)"];
@@ -333,7 +340,7 @@ function riscoNovo(){return{_tipo:"novo",acao:"novo",orig:"",risco:"",func:"",ti
  fontes:[],tempo_tipo:"Habitual/Permanente",tempo_det:"",quant:{},sev:"",prob:"",eficacia_epi:"",eficacia_epc:"",
  epis:[],epcs:[],medidas:[],observacoes:"",ap:"Não",gfip:"",fae:"",insal_grau:"N.A.",insal_pct:"0",peric_grau:"N.A."};}
 function fichaVazia(){return{id:"F"+Date.now()+Math.floor(Math.random()*99),criada:new Date().toISOString(),matriz:matrizAtual(),
- ident:{empresa:(DADOS&&DADOS.empresa?DADOS.empresa.nome:"")||(typeof empInfo==="function"?empInfo().nome:"")||"",unidade:(DADOS&&DADOS.empresa?DADOS.empresa.nome:"")||(typeof empInfo==="function"?empInfo().nome:"")||"",setor:"",ghe:"",posto:"",ntrab:"",atividade:"",descricao:"",jornada:"",data:hoje(),resp:"",registro:""},
+ ident:{empresa:(DADOS&&DADOS.empresa?DADOS.empresa.nome:"")||(typeof empInfo==="function"?empInfo().nome:"")||"",unidade:(DADOS&&DADOS.empresa?DADOS.empresa.nome:"")||(typeof empInfo==="function"?empInfo().nome:"")||"",setor:"",ghe:"",posto:"",ntrab:"",atividade:"",descricao:"",jornada:"",data:hoje(),resp:rtPadrao().nome,registro:rtPadrao().registro},
  sgg:{id_avaliacao:"",data:"",data_validade:""},aft:[],aftResp:{},turnos:[],funcionarios:[],riscos:[],
  ergoFunc:"",acidFunc:"",ergoAssinatura:"",acidAssinatura:"",ergoFotos:[],acidFotos:[],
  contexto:{epc:[],epi:[],tempo:"Habitual/Permanente",fontes:""},
@@ -351,7 +358,7 @@ function preCarregar(){
     f.ident.empresa=DADOS.empresa.nome||""; f.ident.unidade=DADOS.empresa.nome||""; f.ident.setor=s.setor;
     f.ident.ghe=(s.cargos||[]).join(", "); f.ident.descricao=s.descricao_ambiente||""; if(s.descricao_atividades&&!f.ident.atividade)f.ident.atividade=s.descricao_atividades;
     f.ident.ntrab=(s.ntrab!=null?String(s.ntrab):"");
-    f.ident.resp=RESP[0]?RESP[0].nome:""; f.ident.registro=RESP[0]?RESP[0].registro:"";
+    {const rp=rtPadrao();f.ident.resp=rp.nome||(RESP[0]?RESP[0].nome:""); f.ident.registro=rp.nome?rp.registro:(RESP[0]?RESP[0].registro:"");}
     f.sgg={id_avaliacao:s.id_avaliacao,data:s.data||"",data_validade:s.data_validade||""};
     f.aft=(s.aft||[]).slice(); f.funcionarios=(s.funcionarios||[]).slice();
     (s.riscos||[]).forEach(r=>{
@@ -889,14 +896,19 @@ function viewRTblock(){
  const known=RESP.find(r=>r.nome===atual.ident.resp);
  const modoNovo=!known&&(!!atual.ident.resp||!!atual.ident.registro||!!atual._rtNovo);
  let opts='<option value=""></option>'+RESP.map(r=>'<option value="'+esc(r.nome)+'" '+(atual.ident.resp===r.nome?'selected':'')+'>'+esc(r.nome)+'</option>').join("")+'<option value="__novo__" '+(modoNovo?'selected':'')+'>+ Novo responsável técnico</option>';
- let html='<label>Responsável técnico</label><select onchange="selRT(this.value)">'+opts+'</select>';
- if(known)html+='<p class="muted">'+esc(known.registro)+'</p>';
- if(modoNovo)html+='<div class="grid2">'+inp("ident.resp","Nome do responsável técnico")+inp("ident.registro","Formação / Registro")+'</div>'+
-  '<button class="btn add noprint" onclick="respGuardar(atual.ident.resp,atual.ident.registro);atual._rtNovo=false;render();toast(\'Responsável guardado neste aparelho.\')">Guardar na lista deste aparelho</button>';
+ let html='<label>Responsável técnico</label>';
+ if(RESP.length&&!modoNovo)html+='<div style="display:flex;flex-wrap:wrap;gap:8px">'+RESP.map(r=>'<button type="button" class="btn '+(atual.ident.resp===r.nome?'primary':'ghost')+'" style="flex:1 1 45%;text-align:left;min-height:52px" onclick="selRT(\''+esc(r.nome).replace(/'/g,"\\'")+'\')"><b>'+(atual.ident.resp===r.nome?'✓ ':'')+esc(r.nome)+'</b>'+(r.registro?'<br><span style="font-size:12px;font-weight:400;opacity:.85">'+esc(r.registro)+'</span>':'')+'</button>').join('')+
+   '<button type="button" class="btn ghost" style="flex:1 1 45%;min-height:52px" onclick="selRT(\'__novo__\')">+ Outro responsável</button></div>';
+ else html+='<select onchange="selRT(this.value)">'+opts+'</select>';
+ if(modoNovo)html+='<div class="grid2"><div><label>Nome do responsável técnico</label><input data-nomic="1" value="'+esc(atual.ident.resp||"")+'" oninput="atual.ident.resp=this.value" onchange="respGuardar(atual.ident.resp,atual.ident.registro);rtNosVazios(atual.ident.resp,atual.ident.registro);salvar(false)"></div>'+
+  '<div><label>Formação / Registro</label><input data-nomic="1" value="'+esc(atual.ident.registro||"")+'" placeholder="ex.: Eng. de Segurança do Trabalho, CREA nº" oninput="atual.ident.registro=this.value" onchange="respGuardar(atual.ident.resp,atual.ident.registro);rtNosVazios(atual.ident.resp,atual.ident.registro);salvar(false)"></div></div>'+
+  '<p class="muted" style="font-size:12px;margin:4px 0 0">Fica guardado neste aparelho: nos próximos setores e empresas, é só tocar no nome.</p>'+
+  (RESP.length?'<button type="button" class="btn ghost" style="margin-top:6px" onclick="rtVoltarLista()">← Escolher da lista</button>':'');
  return html;
 }
+function rtVoltarLista(){atual._rtNovo=false;atual.ident.resp="";atual.ident.registro="";render();}
 function selRT(v){ if(v==="__novo__"){atual._rtNovo=true;atual.ident.resp="";atual.ident.registro="";}
- else {atual._rtNovo=false;const r=RESP.find(x=>x.nome===v);atual.ident.resp=v;atual.ident.registro=r?r.registro:"";} render(); }
+ else {atual._rtNovo=false;const r=RESP.find(x=>x.nome===v);atual.ident.resp=v;atual.ident.registro=r?r.registro:"";if(v){try{lsSet(APPKEY+"_rtpadrao",v);}catch(e){} rtNosVazios(v,atual.ident.registro);}} salvar(false); render(); }
 
 function viewAft(){ if(!atual.aft||!atual.aft.length)return '<div class="card"><p class="muted">Sem apontamentos da fiscalização para este setor.</p></div>';
  if(!atual.aftResp)atual.aftResp={};
@@ -2073,6 +2085,7 @@ function aplicarImport(o){
  const err=validarImport(o); if(err){impErro(err);return;}
  const id=String(o.empresa.id_empresa||o.empresa.nome).replace(/[^A-Za-z0-9]/g,"_").slice(0,40);
  /* avaliadores da equipe vêm no arquivo da empresa e entram no cadastro deste aparelho */
+ try{if(Array.isArray(o.responsaveis))o.responsaveis.forEach(x=>{if(x&&x.nome)respGuardar(x.nome,x.registro||"");});}catch(e){}
  try{if(Array.isArray(o.avaliadores)){const L=avalLista();o.avaliadores.forEach(n=>{n=String(n||"").trim();if(n&&!L.some(x=>norm(x)===norm(n)))L.push(n);});lsSet(APPKEY+"_avaliadores",L);}}catch(e){}
  EMPID=id; lsSet(APPKEY+"_atual",id); lsSet(KEYD(),o); DADOS=o;
  fichas=preCarregar(); migrarIlum(); migrarEPIs(); lsSet(KEYF(),fichas);
@@ -5414,7 +5427,7 @@ async function exportarFotosZip(){
    já aplicada, assinaturas e a planilha de legendas. Cada arquivo leva o nome da
    empresa, de quem coletou, a data e a hora. O envio usa o compartilhamento do
    Android (Drive, WhatsApp); se o aparelho não permitir, baixa um ZIP.           */
-const APP_VERSAO="2.12.1";
+const APP_VERSAO="2.13.0";
 const APP_DATA="12/12/2026";
 try{document.getElementById("hver").textContent="v"+APP_VERSAO;}catch(e){}
 function aparelho(){let v=lsGet(APPKEY+"_aparelho",null);
