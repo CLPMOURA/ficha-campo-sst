@@ -1923,10 +1923,15 @@ function idxPut(meta){const ix=idxGet();const i=ix.findIndex(x=>x.id===meta.id);
 
 function viewInicio(){
  const ix=idxGet();
- let h='<div class="card"><h2>Ficha de Campo SST</h2>'+
-  '<p class="hint">Coleta de dados em campo para avaliação de riscos. O app não guarda dados de cliente: você importa o arquivo da empresa no início do trabalho e exporta ao final.</p>'+avaliadorHTML(false)+'</div>';
+ if(INI_MODO==="nova")return iniNova(ix.length);
+ const btNova='<button class="btn primary" style="width:100%;min-height:64px;font-size:17px" onclick="iniModo(\'nova\')">'+(ix.length?'+ Avaliar outra empresa':'Começar uma avaliação')+'</button>';
+ let h='<div class="card" style="text-align:center;padding:22px 16px"><div style="font-size:44px;line-height:1">🛡️</div>'+
+  '<h2 style="font-size:20px;margin:8px 0 2px">Ficha de Campo</h2>'+
+  '<p class="muted" style="margin:0 0 14px">'+(ix.length?'Continue uma avaliação ou comece outra.':'Avaliação de riscos em campo, direto no celular.')+'</p>'+
+  (ix.length?'':btNova)+'</div>'+
+  '<div class="card">'+avaliadorHTML(false).replace('margin:0 0 10px','margin:0')+'</div>';
  if(ix.length){
-  h+='<div class="card"><h2>Empresas avaliadas neste aparelho</h2><p class="hint">Toque em Abrir para voltar a qualquer uma. Os dados ficam guardados neste aparelho mesmo depois do envio.</p>';
+  h+='<div class="card"><h2>Continuar</h2><p class="hint">Empresas que estão neste aparelho.</p>';
   ix.forEach(e=>{
     h+='<div class="row"><div class="top"><span class="ttl">'+esc(e.nome||e.id)+'</span></div>'+
       '<p class="muted">'+esc(e.fantasia||"")+(e.cidade?(" · "+esc(e.cidade)+"/"+esc(e.uf||"")):"")+
@@ -1941,22 +1946,30 @@ function viewInicio(){
   });
   h+='</div>';
  }
- h+='<div class="card"><h2>Importar dados da empresa (SGG)</h2>'+
-  '<p class="hint">Arquivo JSON com a empresa, os setores, o inventário de riscos e o quadro de funcionários. É o mesmo formato que você já usa.</p>'+
-  '<label class="btn primary" style="width:100%;text-align:center">Selecionar arquivo JSON'+
-  '<input type="file" accept=".json,application/json" hidden onchange="arqSGG(this)"></label>'+
-  '<label style="margin-top:12px">Ou cole o conteúdo aqui</label>'+
-  '<textarea id="colaimp" data-nomic="1" placeholder=\'{"empresa":{...},"setores":[...]}\' style="min-height:120px;font-family:monospace;font-size:12px"></textarea>'+
-  '<button class="btn ghost" style="width:100%;margin-top:8px" onclick="colarSGG()">Importar o texto colado</button>'+
-  '<div id="impmsg"></div></div>'+
-  '<div class="card"><h2>Restaurar backup de fichas</h2>'+
-  '<p class="hint">Arquivo gerado pelo botão "Exportar" — devolve as fichas em andamento, com tudo preenchido.</p>'+
-  '<label class="btn ghost" style="width:100%;text-align:center">Selecionar backup JSON'+
-  '<input type="file" accept=".json,application/json" hidden onchange="arqBackup(this)"></label></div>'+
-  '<div class="card"><h2>Começar sem importar</h2>'+
-  '<p class="hint">Cria uma ficha em branco. Use quando a empresa ainda não tem inventário no SGG.</p>'+
-  '<button class="btn ghost" style="width:100%" onclick="empresaEmBranco()">Nova ficha em branco</button></div>';
+ if(ix.length)h+=btNova;
  return h;
+}
+/* segunda tela: como começar uma empresa que ainda não está no aparelho */
+let INI_MODO="frente";
+function iniModo(m){INI_MODO=m;render();window.scrollTo(0,0);}
+function iniNova(){
+ return '<button class="btn ghost" style="margin-bottom:10px" onclick="iniModo(\'frente\')">← Voltar</button>'+
+  '<div class="card"><h2>Nova avaliação</h2><p class="hint">Escolha como começar.</p></div>'+
+  '<div class="card"><h2>A empresa já está no SGG</h2>'+
+  '<p class="hint">Use o arquivo da empresa preparado no escritório. Ele já traz os setores, os riscos e os funcionários, prontos para escolher em campo.</p>'+
+  '<label class="btn primary" style="width:100%;text-align:center;min-height:56px;display:flex;align-items:center;justify-content:center">Escolher o arquivo da empresa'+
+  '<input type="file" accept=".json,.txt,application/json,text/plain" hidden onchange="arqSGG(this)"></label>'+
+  '<details style="margin-top:10px"><summary style="font-size:13px;font-weight:400;color:var(--mut)">Recebi o conteúdo por mensagem (colar)</summary><div class="inner">'+
+  '<textarea id="colaimp" data-nomic="1" placeholder="cole aqui o conteúdo recebido" style="min-height:110px;font-family:monospace;font-size:12px"></textarea>'+
+  '<button class="btn ghost" style="width:100%;margin-top:8px" onclick="colarSGG()">Usar o conteúdo colado</button></div></details>'+
+  '<div id="impmsg"></div></div>'+
+  '<div class="card"><h2>Empresa nova, sem dados</h2>'+
+  '<p class="hint">Começa do zero: você cria os setores e registra tudo em campo. Use quando a empresa ainda não tem nada no SGG.</p>'+
+  '<button class="btn ghost" style="width:100%;min-height:56px" onclick="empresaEmBranco()">Começar em branco</button></div>'+
+  '<div class="card"><details><summary style="font-size:13px;font-weight:400;color:var(--mut)">Recuperar uma cópia de segurança</summary><div class="inner">'+
+  '<p class="hint">Devolve ao aparelho as fichas de um arquivo gerado em Mais → Backup das fichas.</p>'+
+  '<label class="btn ghost" style="width:100%;text-align:center">Escolher o arquivo de backup'+
+  '<input type="file" accept=".json,.txt,application/json,text/plain" hidden onchange="arqBackup(this)"></label></div></details></div>';
 }
 function impErro(m){const el=document.getElementById("impmsg");
  if(el)el.innerHTML='<div class="card" style="background:#fdecea;border-color:var(--vermelho);margin-top:10px"><strong>Não foi possível importar</strong><p class="muted" style="margin:6px 0 0">'+esc(m)+'</p></div>';}
@@ -1982,12 +1995,12 @@ function aplicarImport(o){
  boot(); toast("Importado: "+(o.empresa.nome||id));
 }
 function arqSGG(input){const f=input.files&&input.files[0];if(!f)return;const r=new FileReader();
- r.onload=()=>{let o;try{o=JSON.parse(r.result);}catch(e){impErro("O arquivo não é um JSON válido. "+e.message);return;}aplicarImport(o);};
+ r.onload=()=>{let o;try{o=JSON.parse(r.result);}catch(e){impErro("Este não é o arquivo da empresa, ou ele veio incompleto. Peça o arquivo de novo.");return;}aplicarImport(o);};
  r.onerror=()=>impErro("Falha ao ler o arquivo.");r.readAsText(f);input.value="";}
 function colarSGG(){const t=document.getElementById("colaimp");if(!t||!t.value.trim()){impErro("Cole o conteúdo do arquivo antes.");return;}
- let o;try{o=JSON.parse(t.value);}catch(e){impErro("O texto colado não é um JSON válido. "+e.message);return;}aplicarImport(o);}
+ let o;try{o=JSON.parse(t.value);}catch(e){impErro("O conteúdo colado está incompleto. Copie tudo de novo e cole.");return;}aplicarImport(o);}
 function arqBackup(input){const f=input.files&&input.files[0];if(!f)return;const r=new FileReader();
- r.onload=()=>{let o;try{o=JSON.parse(r.result);}catch(e){impErro("O backup não é um JSON válido.");return;}
+ r.onload=()=>{let o;try{o=JSON.parse(r.result);}catch(e){impErro("Este não é um arquivo de backup do app.");return;}
   if(!Array.isArray(o)){impErro("O backup deve ser uma lista de fichas.");return;}
   if(!o.length){impErro("O backup está vazio.");return;}
   const nome=(o[0].ident&&o[0].ident.empresa)||"backup";
@@ -2000,7 +2013,7 @@ function arqBackup(input){const f=input.files&&input.files[0];if(!f)return;const
 function empresaEmBranco(){const id="branco_"+Date.now();
  EMPID=id;lsSet(APPKEY+"_atual",id);DADOS=null;
  const f=fichaVazia();fichas=[f];lsSet(KEYF(),fichas);
- idxPut({id:id,nome:"(ficha em branco)",fantasia:"",nsetores:1,importado:hoje()});
+ idxPut({id:id,nome:"Empresa nova (sem nome)",fantasia:"",nsetores:1,importado:hoje()});
  atual=JSON.parse(JSON.stringify(f));aba="setor";boot();}
 function abrirEmpresa(id){carregarEmpresa(id);boot();}
 function removerEmpresa(id){
@@ -2011,7 +2024,7 @@ function remEmp(id){
  idxSet(idxGet().filter(x=>x.id!==id));
  if(EMPID===id){EMPID=null;DADOS=null;fichas=[];atual=null;try{localStorage.removeItem(APPKEY+"_atual");}catch(e){}}
  aba="inicio";boot();}
-function trocarEmpresa(){salvar(false);aba="inicio";boot();}
+function trocarEmpresa(){salvar(false);INI_MODO="frente";aba="inicio";boot();}
 
 /* confirmação própria (confirm nativo é bloqueado na página publicada) */
 let _confCb=null;
@@ -5162,7 +5175,7 @@ async function exportarFotosZip(){
    já aplicada, assinaturas e a planilha de legendas. Cada arquivo leva o nome da
    empresa, de quem coletou, a data e a hora. O envio usa o compartilhamento do
    Android (Drive, WhatsApp); se o aparelho não permitir, baixa um ZIP.           */
-const APP_VERSAO="2.5.0";
+const APP_VERSAO="2.6.0";
 const APP_DATA="11/12/2026";
 try{document.getElementById("hver").textContent="v"+APP_VERSAO;}catch(e){}
 function aparelho(){let v=lsGet(APPKEY+"_aparelho",null);
@@ -5538,7 +5551,7 @@ function boot(){
   document.getElementById("barra").style.display=temEmp?"flex":"none";
   document.getElementById("setorsel").style.display=(temEmp&&fichas.length)?"block":"none";
   const sub=document.getElementById("hsub");
-  if(sub)sub.textContent=temEmp?((atual&&atual.ident.empresa)?atual.ident.empresa:"Avaliação de riscos"):"Importe os dados da empresa para começar";
+  if(sub)sub.textContent=temEmp?((atual&&atual.ident.empresa)?atual.ident.empresa:"Avaliação de riscos"):"Avaliação de riscos em campo";
   if(temEmp)renderSetorSel();
   renderTabs();render();net();
 }
