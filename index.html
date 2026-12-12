@@ -4574,7 +4574,7 @@ function viewAmbiente(){
   '<p class="hint">Caracterização do local. Alimenta a descrição do ambiente no PGR e sustenta a avaliação dos agentes físicos — pé-direito, cobertura e ventilação explicam calor; piso e layout explicam acidente.</p>'+
   '<div class="grid2">'+ambSel("tipo","Tipo de ambiente",AMB_TIPO)+ambSel("piso","Piso",AMB_PISO)+'</div>'+
   '<div class="grid2">'+ambSel("paredes","Paredes",AMB_PAREDE)+ambSel("cobertura","Cobertura",AMB_COB)+'</div>'+
-  '<div class="grid2">'+ambSel("forro","Forro",AMB_FORRO)+ambSel("ilum","Iluminação artificial",AMB_ILUM)+'</div>'+
+  '<div class="grid2">'+ambSel("forro","Forro",AMB_FORRO)+ambSel("ilum","Iluminação",AMB_ILUM)+'</div>'+
   '<div class="grid2">'+ambSel("vent","Ventilação",AMB_VENT)+
   '<div><label>Pé-direito aproximado (m)</label><input inputmode="decimal" data-notb="1" value="'+esc(a.pedireito||"")+'" oninput="setAmb(\'pedireito\',this.value)"></div></div>'+
   '<div class="grid3">'+
@@ -4601,7 +4601,11 @@ function textoAmbiente(){
  if(a.paredes)p.push(a.paredes==="Sem paredes"?"sem paredes fechadas":("paredes em "+mn(a.paredes)));
  if(a.cobertura)p.push(a.cobertura==="Sem cobertura"?"sem cobertura":("cobertura em "+mn(a.cobertura)));
  if(a.forro)p.push(a.forro==="Sem forro"?"sem forro":("forro em "+mn(a.forro)));
- if(a.ilum)p.push("iluminação artificial por "+mn(a.ilum));
+ if(a.ilum)p.push(a.ilum==="Natural predominante"?"iluminação predominantemente natural"
+   :a.ilum==="Mista"?"iluminação mista (natural e artificial)"
+   :a.ilum==="Insuficiente"?"iluminação insuficiente"
+   :a.ilum==="Outro"?"iluminação de outro tipo"
+   :("iluminação artificial por lâmpadas "+mn(a.ilum)));
  if(a.vent)p.push("ventilação "+mn(a.vent));
  if(!p.length)return "";
  let t=p.join(", ")+".";
@@ -5410,7 +5414,7 @@ async function exportarFotosZip(){
    já aplicada, assinaturas e a planilha de legendas. Cada arquivo leva o nome da
    empresa, de quem coletou, a data e a hora. O envio usa o compartilhamento do
    Android (Drive, WhatsApp); se o aparelho não permitir, baixa um ZIP.           */
-const APP_VERSAO="2.12.0";
+const APP_VERSAO="2.12.1";
 const APP_DATA="12/12/2026";
 try{document.getElementById("hver").textContent="v"+APP_VERSAO;}catch(e){}
 function aparelho(){let v=lsGet(APPKEY+"_aparelho",null);
