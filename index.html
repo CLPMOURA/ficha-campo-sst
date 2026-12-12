@@ -667,18 +667,35 @@ function viewSetor(){
  const bt=(a,rot,n,sub)=>'<button class="btn ghost" style="display:block;min-height:64px;flex:1 1 45%;text-align:left;padding:10px 12px" onclick="go(\''+a+'\')">'+
    '<span style="display:block;font-size:15px;font-weight:700">'+rot+(n?(' <span class="pill">'+n+'</span>'):'')+'</span>'+
    (sub?('<span class="muted" style="display:block;font-size:12px;font-weight:400">'+sub+'</span>'):'')+'</button>';
- h+='<div class="card"><h2>Coletar</h2><div style="display:flex;flex-wrap:wrap;gap:8px">'+
-  bt("fisicos","Medições",c.ruido+c.calor+c.vibr+c.ilum+c.frio+c.umid,"ruído, calor, vibração, luz")+
-  bt("ergo","AEP",c.aep,"ergonomia, com assinatura")+
-  bt("fotos","Fotos",c.fotos,"evidências do setor")+
-  bt("amb","Ambiente","","dimensões, piso, máquinas")+
-  bt("acidente","Acidente",c.acid,"elétrica, máquinas, layout")+
-  bt("quiuso","Químicos",c.qui,"produtos em uso")+
-  bt("biosit","Biológicos",c.bio,"por situação")+
-  bt("achados","Achados","","o que tratar na hora")+
-  bt("oitiva","Ouvir trabalhador",c.oitiva,"relato e percepção de risco")+
-  bt("ident","Identificação","","setor, cargos, jornada")+
-  '</div></div>';
+ /* Coletar: o que foi marcado lá em cima vem primeiro e em destaque; o resto continua à mão, mais apagado */
+ const FIS=["ruido","calor","vibr","ilum","frio","umid"], nomeG=k=>(GERAL.find(x=>x[0]===k)||[,k])[1];
+ const ITENS=[
+  ["fisicos","Medições",FIS.reduce((a,k)=>a+(c[k]||0),0),"ruído, calor, vibração, luz",FIS],
+  ["ergo","AEP",c.aep,"ergonomia, com assinatura",["aep"]],
+  ["acidente","Acidente",c.acid,"elétrica, máquinas, layout",["acid"]],
+  ["quiuso","Químicos",c.qui,"produtos em uso",["qui"]],
+  ["biosit","Biológicos",c.bio,"por situação",["bio"]],
+  ["fotos","Fotos",c.fotos,"evidências do setor",[]],
+  ["amb","Ambiente","","dimensões, piso, máquinas",[]],
+  ["achados","Achados","","o que tratar na hora",[]],
+  ["oitiva","Ouvir trabalhador",c.oitiva,"relato e percepção de risco",[]],
+  ["ident","Identificação","","setor, cargos, jornada",[]]];
+ const algum=Object.keys(g.itens).some(k=>g.itens[k]);
+ const btM=(it)=>{const ks=it[4].filter(k=>g.itens[k]),fal=ks.filter(k=>!c[k]);
+  return '<button class="btn ghost" style="display:block;min-height:64px;flex:1 1 45%;text-align:left;padding:10px 12px;border:2px solid var(--azul2);background:#e9f1fb" onclick="go(\''+it[0]+'\')">'+
+   '<span style="display:block;font-size:15px;font-weight:700">'+it[1]+(it[2]?(' <span class="pill">'+it[2]+'</span>'):'')+'</span>'+
+   '<span style="display:block;font-size:12px;font-weight:600;color:'+(fal.length?'var(--laranja)':'var(--verde)')+'">'+
+   (fal.length?('Falta: '+esc(fal.map(nomeG).join(", "))):('✓ '+esc(ks.map(nomeG).join(", "))+' registrado'))+'</span></button>';};
+ if(!algum){
+  h+='<div class="card"><h2>Coletar</h2><div style="display:flex;flex-wrap:wrap;gap:8px">'+ITENS.map(it=>bt(it[0],it[1],it[2],it[3])).join("")+'</div></div>';
+ }else{
+  const marcados=ITENS.filter(it=>it[4].some(k=>g.itens[k])), sempre=ITENS.filter(it=>!it[4].length), outros=ITENS.filter(it=>it[4].length&&!it[4].some(k=>g.itens[k]));
+  h+='<div class="card"><h2>Coletar</h2>'+
+   '<p class="muted" style="margin:0 0 6px;font-size:13px">Para o que você marcou neste setor:</p><div style="display:flex;flex-wrap:wrap;gap:8px">'+marcados.map(btM).join("")+'</div>'+
+   '<p class="muted" style="margin:12px 0 6px;font-size:13px">Para todo setor:</p><div style="display:flex;flex-wrap:wrap;gap:8px">'+sempre.map(it=>bt(it[0],it[1],it[2],it[3])).join("")+'</div>'+
+   (outros.length?('<p class="muted" style="margin:12px 0 6px;font-size:13px">Não marcados neste setor (continuam aqui, caso tenha esquecido de marcar):</p><div style="display:flex;flex-wrap:wrap;gap:8px;opacity:.6">'+outros.map(it=>bt(it[0],it[1],it[2],it[3])).join("")+'</div>'):'')+
+   '</div>';
+ }
  h+=cardPM();
  if(!atual.epiSetor)atual.epiSetor={epis:[],epcs:[]};
  h+='<div class="card"><h2>EPI e EPC do setor</h2>'+
@@ -5427,7 +5444,7 @@ async function exportarFotosZip(){
    já aplicada, assinaturas e a planilha de legendas. Cada arquivo leva o nome da
    empresa, de quem coletou, a data e a hora. O envio usa o compartilhamento do
    Android (Drive, WhatsApp); se o aparelho não permitir, baixa um ZIP.           */
-const APP_VERSAO="2.13.0";
+const APP_VERSAO="2.14.0";
 const APP_DATA="12/12/2026";
 try{document.getElementById("hver").textContent="v"+APP_VERSAO;}catch(e){}
 function aparelho(){let v=lsGet(APPKEY+"_aparelho",null);
