@@ -2074,7 +2074,7 @@ function removerEmpresa(id){
  const env=lsGet(APPKEY+"_envio_"+id,null);
  perguntar((env?"":"ATENÇÃO: a coleta desta empresa AINDA NÃO FOI ENVIADA. ")+"Apagar esta empresa deste aparelho? Tudo o que foi coletado nela será apagado e não dá para desfazer.",()=>remEmp(id));}
 function remEmp(id){
- try{localStorage.removeItem(APPKEY+"_f_"+id);localStorage.removeItem(APPKEY+"_d_"+id);localStorage.removeItem(APPKEY+"_bkp_"+id);}catch(e){}
+ try{localStorage.removeItem(APPKEY+"_f_"+id);localStorage.removeItem(APPKEY+"_d_"+id);localStorage.removeItem(APPKEY+"_bkp_"+id);localStorage.removeItem(APPKEY+"_ultenv_"+id);}catch(e){}
  idxSet(idxGet().filter(x=>x.id!==id));
  if(EMPID===id){EMPID=null;DADOS=null;fichas=[];atual=null;try{localStorage.removeItem(APPKEY+"_atual");}catch(e){}}
  aba="inicio";boot();}
@@ -5229,7 +5229,7 @@ async function exportarFotosZip(){
    já aplicada, assinaturas e a planilha de legendas. Cada arquivo leva o nome da
    empresa, de quem coletou, a data e a hora. O envio usa o compartilhamento do
    Android (Drive, WhatsApp); se o aparelho não permitir, baixa um ZIP.           */
-const APP_VERSAO="2.8.0";
+const APP_VERSAO="2.9.0";
 const APP_DATA="12/12/2026";
 try{document.getElementById("hver").textContent="v"+APP_VERSAO;}catch(e){}
 function aparelho(){let v=lsGet(APPKEY+"_aparelho",null);
@@ -5288,6 +5288,25 @@ function fotosTodas(){
  fichas.forEach(f=>andar(f,f.ident.setor||"setor"));
  return lista;
 }
+/* o que mudou desde o último envio: o pacote reenviado destaca só o complemento */
+function hsh(s){let h=5381;for(let i=0;i<s.length;i++)h=((h<<5)+h+s.charCodeAt(i))|0;return (h>>>0).toString(36)+s.length.toString(36);}
+const ENV_FORA=/^(setor|id_avaliacao_de_riscos|matriz_de_risco|gerado_em|nota|setores)$/;
+function envLista(v){return Array.isArray(v)?v:((v&&typeof v==="object"&&Array.isArray(v.itens))?v.itens:null);}
+function envBlocos(o){const B={};Object.keys(o||{}).forEach(k=>{if(ENV_FORA.test(k))return;const v=o[k];if(v===undefined||v===null)return;
+ const L=envLista(v);B[k]=L?L.map(x=>hsh(JSON.stringify(x))):hsh(JSON.stringify(v));});return B;}
+function envSnap(sg,fotos){const S={};((sg&&sg.setores)||[]).forEach(s=>{S[s.setor||""]=envBlocos(s);});return {setores:S,geral:envBlocos(sg),fotos:fotos||[]};}
+function envDiff(sg,snap,linhasCsv){
+ let n=0;const cmp=(o,old)=>{const R={};Object.keys(o||{}).forEach(k=>{if(ENV_FORA.test(k))return;const v=o[k];if(v===undefined||v===null)return;const a=old?old[k]:undefined;
+   const L=envLista(v);if(L){const set=Array.isArray(a)?a:[];const nv=L.filter(x=>set.indexOf(hsh(JSON.stringify(x)))<0);if(nv.length){R[k]=nv;n+=nv.length;}}
+   else if(hsh(JSON.stringify(v))!==a){R[k]=v;n++;}});return R;};
+ const setores=[];((sg&&sg.setores)||[]).forEach(s=>{const old=(snap.setores||{})[s.setor||""];const R=cmp(s,old);
+   if(Object.keys(R).length)setores.push({setor:s.setor,setor_novo_neste_envio:old?undefined:true,novo_ou_alterado:R});});
+ const est=cmp(sg,snap.geral||{});
+ const fotos=(linhasCsv||[]).slice(1).filter(r=>r[4]&&(snap.fotos||[]).indexOf(r[4])<0).map(r=>r[0]);
+ return {registros:n,nsetores:setores.length,fotos:fotos.length,obj:{
+   _nota:"SOMENTE o que entrou ou mudou depois do envio anterior. Ao atualizar o SGG e o programa a partir de um reenvio, usar ESTE bloco; o restante do pacote ja foi recebido antes e nao deve ser lancado de novo (POST_incluir repetido duplicaria o risco).",
+   envio_anterior:snap.quando||"",registros_novos_ou_alterados:n,setores:setores,estabelecimento:Object.keys(est).length?est:undefined,fotos_novas:fotos}};
+}
 async function enviarColeta(){
  salvar(false);
  try{document.querySelector("#envdlg .dh").textContent="Enviar coleta";}catch(e){}
@@ -5308,7 +5327,7 @@ async function enviarColeta(){
   const chaves={};
   for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);
    if(!k||k.indexOf(APPKEY)!==0)continue;
-   if(/_bkp_|_prejuncao_|_idx$|_atual$|_onde$/.test(k))continue;
+   if(/_bkp_|_prejuncao_|_ultenv_|_concl$|_idx$|_atual$|_onde$/.test(k))continue;
    if(outras.some(id=>k.slice(-id.length)===id))continue;
    try{chaves[k]=JSON.parse(localStorage.getItem(k));}catch(e){chaves[k]=localStorage.getItem(k);} }
   const arquivos=[];
@@ -5332,13 +5351,19 @@ async function enviarColeta(){
    aparelho:aparelho(),empresa_id:EMPID,setores:fichas.length,fotos:n,assinaturas:sigs.length,pendencias_que_impedem:pend,
    tarja_de_rosto:ocultarRostos()?"ligada":"DESLIGADA"};
   let sggObj=null; try{sggObj=JSON.parse(sgg);}catch(e){sggObj=sgg;}
-  const dados=JSON.stringify({meta:meta,sgg:sggObj,coleta_completa:chaves},null,1);
+  const ant=lsGet(APPKEY+"_ultenv_"+(EMPID||""),null); let comp=null;
+  try{if(ant&&sggObj&&typeof sggObj==="object")comp=envDiff(sggObj,ant,csv);}catch(e){comp=null;}
+  let snapNovo=null; try{if(sggObj&&typeof sggObj==="object")snapNovo=envSnap(sggObj,csv.slice(1).map(r=>r[4]).filter(Boolean));}catch(e){}
+  meta.reenvio=ant?true:false; if(ant)meta.envio_anterior=ant.quando||"";
+  const dados=JSON.stringify({meta:meta,complemento_desde_o_ultimo_envio:comp?comp.obj:undefined,sgg:sggObj,coleta_completa:chaves},null,1);
   const linhas=csv.map(r=>r.map(v=>'"'+String(v==null?"":v).replace(/"/g,'""')+'"').join(";")).join("\r\n");
   arquivos.unshift({nome:base+"_legendas.csv",blob:new Blob(["﻿"+linhas],{type:"text/csv"}),tipo:"text/csv"});
   arquivos.unshift({nome:base+"_dados.txt",blob:new Blob([dados],{type:"text/plain"}),tipo:"text/plain"});
   const kb=Math.round(arquivos.reduce((a,x)=>a+x.blob.size,0)/1024);
-  PACOTE={base:base,arquivos:arquivos,fotos:n,sigs:sigs.length};
+  PACOTE={base:base,arquivos:arquivos,fotos:n,sigs:sigs.length,snap:snapNovo};
   body.innerHTML=
+   (comp?('<div class="card" style="background:#e9f1fb;border-color:var(--azul2);margin:0 0 10px"><strong>Reenvio: complemento do envio de '+esc(isoParaBR(String(ant.quando||"").slice(0,10))+String(ant.quando||"").slice(10))+'</strong><p class="muted" style="margin:6px 0 0">'+
+     ((comp.registros||comp.fotos)?(comp.registros+' registro(s) novo(s) ou alterado(s) em '+comp.nsetores+' setor(es) e '+comp.fotos+' foto(s) nova(s). Vão destacados no pacote, para o escritório lançar só o que mudou.'):'Nada mudou desde o envio anterior.')+'</p></div>'):'')+
    (pend?'<div class="card" style="background:#fdecea;border-color:var(--vermelho);margin:0 0 10px"><strong>'+pend+' pendência(s) na Conferência.</strong><p class="muted" style="margin:6px 0 0">Você pode enviar assim mesmo; elas vão anotadas no pacote.</p></div>':'')+
    (function(){let r="";
      fichas.forEach(f=>{const fa=faltaNoSetor(f),ab=(f.pendMed||[]).filter(m=>m.situacao!=="Concluída");
@@ -5358,6 +5383,7 @@ async function enviarColeta(){
 }
 function marcarEnvio(via){const d=new Date();const p2=n=>(n<10?"0":"")+n;
  lsSet(APPKEY+"_envio_"+(EMPID||""),{quando:hoje()+" "+p2(d.getHours())+":"+p2(d.getMinutes()),fotos:PACOTE?PACOTE.fotos:0,via:via});
+ try{if(PACOTE&&PACOTE.snap)lsSet(APPKEY+"_ultenv_"+(EMPID||""),Object.assign({quando:hoje()+" "+p2(d.getHours())+":"+p2(d.getMinutes())},PACOTE.snap));}catch(e){}
  try{carimbo();}catch(e){}
  try{document.getElementById("envfoot").innerHTML='<button class="btn primary" onclick="concluirEmpresa()">Concluir e ir para as empresas</button>'+
   '<button class="btn ghost" onclick="document.getElementById(\'envdlg\').close()">Continuar nesta empresa</button>';}catch(e){}}
