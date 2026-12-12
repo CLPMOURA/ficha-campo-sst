@@ -349,7 +349,7 @@ function preCarregar(){
     const f=fichaVazia();
     f.id="SET"+s.id_setor;
     f.ident.empresa=DADOS.empresa.nome||""; f.ident.unidade=DADOS.empresa.nome||""; f.ident.setor=s.setor;
-    f.ident.ghe=(s.cargos||[]).join(", "); f.ident.descricao=s.descricao_ambiente||"";
+    f.ident.ghe=(s.cargos||[]).join(", "); f.ident.descricao=s.descricao_ambiente||""; if(s.descricao_atividades&&!f.ident.atividade)f.ident.atividade=s.descricao_atividades;
     f.ident.ntrab=(s.ntrab!=null?String(s.ntrab):"");
     f.ident.resp=RESP[0]?RESP[0].nome:""; f.ident.registro=RESP[0]?RESP[0].registro:"";
     f.sgg={id_avaliacao:s.id_avaliacao,data:s.data||"",data_validade:s.data_validade||""};
@@ -1961,7 +1961,7 @@ function empCartao(e,rs){
  const st=feita?["Concluída","var(--verde)","#e6f4ea"]:ev?["Enviada","var(--verde)","#e6f4ea"]:(rs.comRegistro?["Em andamento","var(--laranja)","#fff1e0"]:["Não começada","var(--mut)","#eef1f5"]);
  const pct=rs.total?Math.round(100*rs.comRegistro/rs.total):0;
  const linha=ev?('Enviada ao escritório em '+esc(isoParaBR(String(ev.quando).slice(0,10))))
-   :(rs.comRegistro?(feita?'Concluída por você':'Falta enviar ao escritório'):(emBranco?'Criada em branco, sem dados do SGG':'Dados do SGG prontos para começar'));
+   :(rs.comRegistro?(feita?'Concluída por você':'Falta enviar ao escritório'):(emBranco?'Criada em branco, sem dados do SGG':(String(e.id).indexOf("pl_")===0?'Carregada da planilha do cliente':'Dados do SGG prontos para começar')));
  return '<div style="margin-top:10px"><button type="button" onclick="abrirEmpresa(\''+esc(e.id)+'\')" style="display:block;width:100%;text-align:left;background:#fff;border:1px solid var(--linha);border-radius:14px;padding:14px;cursor:pointer;font:inherit;color:inherit;box-shadow:0 1px 3px rgba(31,56,100,.08)">'+
   '<span style="display:flex;align-items:center;gap:10px"><span style="flex:1;min-width:0">'+
   '<span style="display:inline-block;font-size:11px;font-weight:700;padding:2px 8px;border-radius:99px;color:'+st[1]+';background:'+st[2]+'">'+st[0]+'</span>'+
@@ -2044,6 +2044,10 @@ function iniNova(){
   '<textarea id="colaimp" data-nomic="1" placeholder="cole aqui o conteúdo recebido" style="min-height:110px;font-family:monospace;font-size:12px"></textarea>'+
   '<button class="btn ghost" style="width:100%;margin-top:8px" onclick="colarSGG()">Usar o conteúdo colado</button></div></details>'+
   '<div id="impmsg"></div></div>'+
+  '<div class="card"><h2>Tenho a planilha de funcionários do cliente</h2>'+
+  '<p class="hint">A planilha modelo de funcionários (a mesma usada no SGG), em .xlsx ou .csv. O app cria os setores com os cargos e os funcionários de cada um. CPF, RG, datas e contatos não são lidos.</p>'+
+  '<label class="btn primary" style="width:100%;text-align:center;min-height:56px;display:flex;align-items:center;justify-content:center">Escolher a planilha'+
+  '<input type="file" accept=".xlsx,.csv,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv" hidden onchange="arqPlanilha(this)"></label></div>'+
   '<div class="card"><h2>Empresa nova, sem dados</h2>'+
   '<p class="hint">Você informa o nome (e, se quiser, o CNPJ, que já puxa o endereço), cria os setores e registra tudo em campo. Use quando a empresa ainda não tem nada no SGG.</p>'+
   '<button class="btn ghost" style="width:100%;min-height:56px" onclick="iniModo(\'dados\')">Informar os dados e começar</button></div>'+
@@ -2077,6 +2081,96 @@ function aplicarImport(o){
  atual=fichas.length?JSON.parse(JSON.stringify(fichas[0])):null; aba="setor";
  boot(); toast("Importado: "+(o.empresa.nome||id));
 }
+/* ===== Planilha do cliente (modelo de funcionários do SGG, .xlsx ou .csv) =====
+   Lê só empresa, setor, cargo, nome, situação e atividades. CPF, RG, datas,
+   telefone, e-mail e endereço do funcionário são descartados na leitura.  */
+async function zipLer(buf){
+ const dv=new DataView(buf),u8=new Uint8Array(buf);let e=-1;
+ for(let i=u8.length-22;i>=Math.max(0,u8.length-66000);i--){if(dv.getUint32(i,true)===0x06054b50){e=i;break;}}
+ if(e<0)throw new Error("arquivo não é uma planilha .xlsx");
+ const n=dv.getUint16(e+10,true);let p=dv.getUint32(e+16,true);const out={};
+ for(let k=0;k<n;k++){
+  if(dv.getUint32(p,true)!==0x02014b50)break;
+  const met=dv.getUint16(p+10,true),csz=dv.getUint32(p+20,true),nl=dv.getUint16(p+28,true),xl=dv.getUint16(p+30,true),cl=dv.getUint16(p+32,true),off=dv.getUint32(p+42,true);
+  const nome=new TextDecoder().decode(u8.subarray(p+46,p+46+nl));p+=46+nl+xl+cl;
+  if(!/^xl\/(sharedStrings|worksheets\/sheet\d+)\.xml$/.test(nome))continue;
+  const lo=off+30+dv.getUint16(off+26,true)+dv.getUint16(off+28,true),dado=u8.subarray(lo,lo+csz);
+  if(met===0)out[nome]=new TextDecoder().decode(dado);
+  else if(met===8){if(typeof DecompressionStream==="undefined")throw new Error("este celular não consegue abrir .xlsx; salve a planilha como .csv");
+   const s=new Blob([dado]).stream().pipeThrough(new DecompressionStream("deflate-raw"));out[nome]=await new Response(s).text();}
+ }
+ return out;
+}
+function xlsxLinhas(Z){
+ const P=new DOMParser(),ss=[];
+ if(Z["xl/sharedStrings.xml"]){const d=P.parseFromString(Z["xl/sharedStrings.xml"],"application/xml");
+  Array.from(d.getElementsByTagName("si")).forEach(si=>ss.push(Array.from(si.getElementsByTagName("t")).map(x=>x.textContent).join("")));}
+ const col=r=>{let c=0;const m=/^[A-Z]+/.exec(r||"");if(!m)return -1;for(const ch of m[0])c=c*26+ch.charCodeAt(0)-64;return c-1;};
+ const folhas=Object.keys(Z).filter(k=>/worksheets\/sheet\d+\.xml$/.test(k)).sort((a,b)=>parseInt(a.replace(/\D/g,""))-parseInt(b.replace(/\D/g,"")));
+ return folhas.map(k=>{const d=P.parseFromString(Z[k],"application/xml");
+  return Array.from(d.getElementsByTagName("row")).map(r=>{const L=[];
+   Array.from(r.getElementsByTagName("c")).forEach((c,i)=>{const t=c.getAttribute("t"),ix=col(c.getAttribute("r"));
+    const v=c.getElementsByTagName("v")[0],is=c.getElementsByTagName("is")[0];
+    const val=t==="s"?(ss[parseInt(v&&v.textContent)]||""):t==="inlineStr"?(is?is.textContent:""):(v?v.textContent:"");
+    L[ix>=0?ix:i]=String(val||"").trim();});
+   return L;});});
+}
+function csvLinhas(txt){
+ txt=String(txt||"");if(txt.charCodeAt(0)===65279)txt=txt.slice(1);
+ const l0=txt.split("\n")[0],sep=(l0.split(";").length>l0.split(",").length)?";":",";
+ const L=[];let row=[],cel="",q=false;
+ for(let i=0;i<txt.length;i++){const ch=txt[i];
+  if(q){if(ch==='"'){if(txt[i+1]==='"'){cel+='"';i++;}else q=false;}else cel+=ch;}
+  else if(ch==='"')q=true;else if(ch===sep){row.push(cel.trim());cel="";}
+  else if(ch==="\n"){row.push(cel.trim());L.push(row);row=[];cel="";}else if(ch!=="\r")cel+=ch;}
+ if(cel||row.length){row.push(cel.trim());L.push(row);}
+ return [L];
+}
+function planilhaParaEmpresa(folhas,arquivo){
+ const N=s=>norm(String(s||"")).replace(/[^a-z0-9]/g,"");
+ const achar=(cab,lista)=>cab.findIndex(h=>lista.some(x=>N(h)===x));
+ const NOMES=["nomedofuncionario","nome","funcionario","colaborador","nomedocolaborador"],SETS=["setor","departamento","lotacao","setordetrabalho"];
+ for(const L of folhas){
+  const hi=L.findIndex(r=>r&&achar(r,NOMES)>=0&&achar(r,SETS)>=0);
+  if(hi<0)continue;
+  const cab=L[hi];
+  const iN=achar(cab,NOMES),iS=achar(cab,SETS),
+   iC=achar(cab,["cargo","funcao","cargofuncao","cargoefuncao"]),iE=achar(cab,["dadosempresa","empresa","razaosocial","nomedaempresa"]),
+   iSit=achar(cab,["situacao","status"]),iAt=achar(cab,["descricaodasatividades","atividades","descricaodaatividade"]),iCid=achar(cab,["cidade","municipio"]),iUF=achar(cab,["estado","uf"]);
+  const setores={},ordem=[];let empresa="",cid="",uf="",dem=0;
+  L.slice(hi+1).forEach(r=>{if(!r)return;const nome=String(r[iN]||"").trim(),st=String(r[iS]||"").trim();
+   if(!nome||!st)return;
+   if(/formato|nome do funcion|cargo\/fun/i.test(nome+" "+(r[iC]||"")))return;
+   if(iSit>=0&&/demit|inativ|deslig/i.test(r[iSit]||"")){dem++;return;}
+   if(iE>=0&&!empresa&&r[iE])empresa=String(r[iE]).trim();
+   if(iCid>=0&&!cid&&r[iCid])cid=String(r[iCid]).trim(); if(iUF>=0&&!uf&&r[iUF])uf=String(r[iUF]).trim();
+   const k=N(st);if(!setores[k]){setores[k]={nome:st,cargos:[],func:[],ativ:[]};ordem.push(k);}
+   const S=setores[k],cg=iC>=0?String(r[iC]||"").trim():"";
+   if(cg&&S.cargos.indexOf(cg)<0)S.cargos.push(cg);
+   S.func.push({nome:nome,funcao:cg});
+   const at=iAt>=0?String(r[iAt]||"").trim():"";if(at&&cg&&!S.ativ.some(a=>a.indexOf(cg+":")===0))S.ativ.push(cg+": "+at);});
+  if(!ordem.length)continue;
+  if(!empresa)empresa=String(arquivo||"").replace(/\.(xlsx|csv|txt)$/i,"").replace(/[_-]+/g," ").trim()||"Empresa da planilha";
+  return {demitidos:dem,o:{origem:"planilha do cliente",
+   empresa:{id_empresa:"pl_"+N(empresa).slice(0,30),nome:empresa,cidade:cid,estado:uf},
+   setores:ordem.map((k,i)=>{const S=setores[k];return {id_setor:"P"+(i+1),setor:S.nome,cargos:S.cargos,ntrab:S.func.length,funcionarios:S.func,
+     descricao_atividades:S.ativ.join("\n")||undefined,riscos:[]};})}};
+ }
+ return null;
+}
+async function arqPlanilha(input){const f=input.files&&input.files[0];if(!f)return;input.value="";
+ try{let folhas;
+  if(/\.csv$|\.txt$/i.test(f.name))folhas=csvLinhas(await f.text());
+  else if(/\.xls$/i.test(f.name)){impErro("Planilha no formato antigo (.xls). Abra no Excel ou no Google Planilhas e salve como .xlsx.");return;}
+  else folhas=xlsxLinhas(await zipLer(await f.arrayBuffer()));
+  const r=planilhaParaEmpresa(folhas,f.name);
+  if(!r){impErro("Não achei na planilha as colunas de nome do funcionário e setor. Use a planilha modelo de funcionários (a mesma do SGG).");return;}
+  const nf=r.o.setores.reduce((a,s)=>a+s.funcionarios.length,0);
+  if(idxGet().some(x=>x.id===String(r.o.empresa.id_empresa).replace(/[^A-Za-z0-9]/g,"_").slice(0,40))&&!confirm("Esta empresa já está no aparelho. Carregar a planilha de novo apaga o que foi coletado nela. Continuar?"))return;
+  INI_MODO="frente";aplicarImport(r.o);
+  toast(r.o.setores.length+" setor(es) e "+nf+" funcionário(s) carregados"+(r.demitidos?(" ("+r.demitidos+" demitido(s) deixado(s) de fora)"):"")+".");
+ }catch(e){impErro("Não consegui ler a planilha: "+(e&&e.message||e)+".");}
+}
 function arqSGG(input){const f=input.files&&input.files[0];if(!f)return;const r=new FileReader();
  r.onload=()=>{let o;try{o=JSON.parse(r.result);}catch(e){impErro("Este não é o arquivo da empresa, ou ele veio incompleto. Peça o arquivo de novo.");return;}aplicarImport(o);};
  r.onerror=()=>impErro("Falha ao ler o arquivo.");r.readAsText(f);input.value="";}
@@ -2095,7 +2189,7 @@ function arqBackup(input){const f=input.files&&input.files[0];if(!f)return;const
  r.readAsText(f);input.value="";}
 /* dados da empresa informados em campo (empresa que ainda não está no SGG) */
 function empInfo(id){const o=lsGet(APPKEY+"_emp_"+(id||EMPID||""),{});return (o&&typeof o==="object")?o:{};}
-function emBrancoAtual(){return String(EMPID||"").indexOf("branco_")===0;}
+function emBrancoAtual(){return /^(branco_|pl_)/.test(String(EMPID||""));}
 function empEditar(){if(!emBrancoAtual()){toast("Os dados desta empresa vêm do SGG.");return;}salvar(false);INI_MODO="editar";aba="inicio";boot();window.scrollTo(0,0);}
 function edCampo(id,rot,val,extra){return '<label for="'+id+'">'+rot+'</label><input id="'+id+'" data-nomic="1" value="'+esc(val||"")+'" '+(extra||"")+'>';}
 function iniDados(novo){
@@ -5316,7 +5410,7 @@ async function exportarFotosZip(){
    já aplicada, assinaturas e a planilha de legendas. Cada arquivo leva o nome da
    empresa, de quem coletou, a data e a hora. O envio usa o compartilhamento do
    Android (Drive, WhatsApp); se o aparelho não permitir, baixa um ZIP.           */
-const APP_VERSAO="2.11.0";
+const APP_VERSAO="2.12.0";
 const APP_DATA="12/12/2026";
 try{document.getElementById("hver").textContent="v"+APP_VERSAO;}catch(e){}
 function aparelho(){let v=lsGet(APPKEY+"_aparelho",null);
@@ -5638,7 +5732,7 @@ async function juntarArquivos(files){
 const MANUAL=[
 ["1. Antes de sair para o campo",
  "<ol><li>Abra o app com internet. Se aparecer a faixa verde <b>Há uma versão nova</b>, toque em <b>Atualizar</b>. A versão em uso aparece no topo, ao lado do nome do app.</li>"+
- "<li>Toque em <b>＋ Nova avaliação</b>. Se a empresa já está no SGG, escolha o arquivo preparado no escritório. Se não está, use <b>Empresa nova, sem dados</b>: informe o nome (o CNPJ, com internet, puxa o endereço) e o primeiro setor.</li>"+
+ "<li>Toque em <b>＋ Nova avaliação</b>. Se a empresa já está no SGG, escolha o arquivo preparado no escritório. Se ainda não está, mas o cliente mandou a <b>planilha de funcionários</b> (o modelo do SGG), use <b>Escolher a planilha</b>: o app monta os setores, cargos e funcionários. Sem nada, use <b>Empresa nova, sem dados</b>: informe o nome (o CNPJ, com internet, puxa o endereço) e o primeiro setor.</li>"+
  "<li>Escolha o <b>avaliador</b> na tela de empresas (ou em Mais → Nome do avaliador). Na primeira vez, cadastre o nome; depois é só tocar em <b>Usar</b>. O nome fica gravado em cada setor avaliado e vai no pacote enviado. No topo de cada setor dá para trocar, se outra pessoa assumir o aparelho.</li></ol>"],
 ["2. A tela do setor",
  "<p>Escolha o setor na caixa do topo. A tela do setor é o ponto de partida e tem, nesta ordem:</p>"+
