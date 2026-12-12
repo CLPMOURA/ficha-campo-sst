@@ -441,7 +441,7 @@ function renderSetorSel(){
   if(!fichas.length){el.style.display="none";return;}
   el.style.display="block";
   el.innerHTML='<select onchange="trocarFicha(this.value)">'+fichas.map(f=>
-    '<option value="'+f.id+'" '+(atual&&f.id===atual.id?'selected':'')+'>'+esc(f.ident.setor||f.ident.posto||f.ident.empresa||'(sem nome)')+'</option>').join('')+'</select>';
+    '<option value="'+f.id+'" '+(atual&&f.id===atual.id?'selected':'')+'>'+esc(f.ident.setor||f.ident.posto||'(setor sem nome)')+'</option>').join('')+'</select>';
 }
 function trocarFicha(id){salvar(false);const f=fichas.find(x=>x.id===id);if(f){atual=JSON.parse(JSON.stringify(f));aba="setor";renderTabs();render();window.scrollTo(0,0);}}
 
@@ -619,12 +619,36 @@ function gesL(){return atual.ges=atual.ges||[];}
 function addGES(){gesL().push({nome:"",funcoes:"",difere:""});salvar(false);render();}
 function setGES(i,k,v){gesL()[i][k]=v;}
 function delGES(i){if(!confirm("Remover este grupo?"))return;gesL().splice(i,1);salvar(false);render();}
+/* topo da tela do setor: qual é o setor e como é o ambiente */
+function doSGG(f){return !!(f&&f.sgg&&f.sgg.id_avaliacao);}
+function setNomeSetor(v){atual.ident.setor=v;salvar(false);const el=document.getElementById("setnome");if(el)el.style.borderColor=String(v).trim()?"":"var(--laranja)";}
+function cardEsteSetor(){
+ if(!atual.amb)atual.amb={};
+ const a=atual.amb, sgg=doSGG(atual), nome=String(atual.ident.setor||"").trim();
+ const resumo=textoAmbiente();
+ let h='<div class="card">'+avaliadorHTML(true);
+ if(sgg){
+  h+='<div class="muted" style="font-size:12px">Setor (vem do SGG)</div><h2 style="margin:2px 0 4px;font-size:20px">'+esc(nome||"Setor")+'</h2>';
+ }else{
+  h+='<label for="setnome" style="margin-top:0">Nome do setor</label>'+
+   '<input id="setnome" data-nomic="1" value="'+esc(nome)+'" placeholder="ex.: Produção, Almoxarifado, Escritório" oninput="setNomeSetor(this.value)" onchange="renderSetorSel()" style="font-size:17px;font-weight:700'+(nome?'':';border-color:var(--laranja)')+'">'+
+   (nome?'':'<p style="margin:4px 0 0;color:var(--laranja);font-size:13px;font-weight:600">Dê um nome a este setor antes de começar.</p>');
+ }
+ const desc=String(atual.ident.descricao||"").trim();
+ h+='<details style="margin-top:10px"'+((sgg&&(desc||resumo))?'':' open')+'><summary style="font-size:15px;font-weight:700;color:var(--azul)">Como é o ambiente</summary><div class="inner">'+
+  (sgg&&desc?'<p class="muted" style="margin:0 0 6px;font-size:12px">No SGG está assim: '+esc(desc.slice(0,220))+(desc.length>220?'…':'')+'</p>':'')+
+  '<div class="grid2">'+ambSel("tipo","Tipo",AMB_TIPO)+ambSel("piso","Piso",AMB_PISO)+'</div>'+
+  '<div class="grid2">'+ambSel("paredes","Paredes",AMB_PAREDE)+ambSel("cobertura","Cobertura",AMB_COB)+'</div>'+
+  '<button class="btn ghost" style="width:100%;margin-top:10px;text-align:left" onclick="go(\'amb\')">Mais do ambiente <span class="muted" style="font-weight:400;font-size:12px">· ventilação, iluminação, pé-direito, medidas, máquinas, fotos</span></button>'+
+  '</div></details></div>';
+ return h;
+}
 function viewSetor(){
  SUG.length=0;
  const g=geral(),c=contaSetor();
  const falta=GERAL.filter(x=>g.itens[x[0]]&&!c[x[0]]).map(x=>x[1]);
- let h=avisoSubsetor()+((emBrancoAtual()&&!String(atual.ident.empresa||"").trim())?'<div class="card" style="background:#fff7e6;border-color:var(--laranja)"><strong>Esta empresa está sem nome</strong><p class="muted" style="margin:6px 0 8px">Informe pelo menos o nome, para reconhecer a avaliação depois.</p><button class="btn primary" style="width:100%" onclick="empEditar()">Informar os dados da empresa</button></div>':'')+'<div class="card">'+avaliadorHTML(true)+'<h2>'+esc(atual.ident.setor||"Setor")+'</h2>'+
-  '<p class="hint">Marque o que existe neste setor. Vira a lista do que falta avaliar aqui.'+(g.pre?' Já vieram marcados os que constam no SGG para este setor; confira.':'')+'</p>'+
+ let h=avisoSubsetor()+((emBrancoAtual()&&!String(atual.ident.empresa||"").trim())?'<div class="card" style="background:#fff7e6;border-color:var(--laranja)"><strong>Esta empresa está sem nome</strong><p class="muted" style="margin:6px 0 8px">Informe pelo menos o nome, para reconhecer a avaliação depois.</p><button class="btn primary" style="width:100%" onclick="empEditar()">Informar os dados da empresa</button></div>':'')+cardEsteSetor()+'<div class="card"><h2>O que existe neste setor</h2>'+
+  '<p class="hint">Toque no que há aqui. Vira a lista do que falta avaliar neste setor.'+(g.pre?' Já vieram marcados os que constam no SGG para este setor; confira.':'')+'</p>'+
   '<div style="display:flex;flex-wrap:wrap;gap:8px">'+
   GERAL.map(x=>{const on=!!g.itens[x[0]],n=c[x[0]];
    return '<button class="btn '+(on?"primary":"ghost")+'" style="min-height:48px;flex:1 1 45%" onclick="tgGeral(\''+x[0]+'\')">'+
@@ -1588,7 +1612,8 @@ function viewParecer(){return '<div class="card"><h2>Parecer técnico</h2>'+inp(
  '<p class="muted">Responsável: '+esc(atual.ident.resp||"—")+" — "+esc(atual.ident.registro||"")+". Data: "+esc(atual.ident.data||"")+'.</p></div>';}
 
 /* ações */
-function novaFicha(){const f=fichaVazia();fichas.push(f);atual=JSON.parse(JSON.stringify(f));aba="setor";salvar(false);renderSetorSel();renderTabs();render();}
+function novaFicha(){const f=fichaVazia();fichas.push(f);atual=JSON.parse(JSON.stringify(f));aba="setor";salvar(false);renderSetorSel();renderTabs();render();window.scrollTo(0,0);
+ setTimeout(()=>{const el=document.getElementById("setnome");if(el)try{el.focus();}catch(e){}},150);toast("Setor novo criado. Escreva o nome dele no topo.");}
 /* ===== Persistência à prova de campo =====
    Regra: nada que foi digitado pode depender de um único evento.
    - grava em input E change (o seletor só dispara change em alguns navegadores);
@@ -2115,7 +2140,7 @@ function empDadosSalvar(novo){
  const d={nome:nome,cnpj:edVal("ed_cnpj"),fantasia:edVal("ed_fant"),endereco:edVal("ed_end"),cidade:edVal("ed_cid"),uf:edVal("ed_uf").toUpperCase(),atividade:edVal("ed_ativ"),contato:edVal("ed_contato")};
  if(novo){const st=edVal("ed_setor");
   const id="branco_"+Date.now();EMPID=id;lsSet(APPKEY+"_atual",id);DADOS=null;lsSet(APPKEY+"_emp_"+id,d);
-  const f=fichaVazia();f.ident.empresa=nome;f.ident.unidade=nome;f.ident.setor=st||"Setor 1";fichas=[f];lsSet(KEYF(),fichas);
+  const f=fichaVazia();f.ident.empresa=nome;f.ident.unidade=nome;f.ident.setor=st||"";fichas=[f];lsSet(KEYF(),fichas);
   idxPut({id:id,nome:nome,fantasia:d.fantasia,cidade:d.cidade,uf:d.uf,nsetores:1,importado:hoje()});
   atual=JSON.parse(JSON.stringify(f));INI_MODO="frente";aba="setor";boot();window.scrollTo(0,0);toast("Empresa criada: "+nome);return;}
  const antes=(atual&&atual.ident.empresa)||"";
@@ -5291,7 +5316,7 @@ async function exportarFotosZip(){
    já aplicada, assinaturas e a planilha de legendas. Cada arquivo leva o nome da
    empresa, de quem coletou, a data e a hora. O envio usa o compartilhamento do
    Android (Drive, WhatsApp); se o aparelho não permitir, baixa um ZIP.           */
-const APP_VERSAO="2.10.0";
+const APP_VERSAO="2.11.0";
 const APP_DATA="12/12/2026";
 try{document.getElementById("hver").textContent="v"+APP_VERSAO;}catch(e){}
 function aparelho(){let v=lsGet(APPKEY+"_aparelho",null);
@@ -5613,11 +5638,13 @@ async function juntarArquivos(files){
 const MANUAL=[
 ["1. Antes de sair para o campo",
  "<ol><li>Abra o app com internet. Se aparecer a faixa verde <b>Há uma versão nova</b>, toque em <b>Atualizar</b>. A versão em uso aparece no topo, ao lado do nome do app.</li>"+
- "<li>Na tela de empresas, importe o arquivo da empresa (o JSON tirado do SGG) ou use <b>Nova ficha em branco</b>.</li>"+
+ "<li>Toque em <b>＋ Nova avaliação</b>. Se a empresa já está no SGG, escolha o arquivo preparado no escritório. Se não está, use <b>Empresa nova, sem dados</b>: informe o nome (o CNPJ, com internet, puxa o endereço) e o primeiro setor.</li>"+
  "<li>Escolha o <b>avaliador</b> na tela de empresas (ou em Mais → Nome do avaliador). Na primeira vez, cadastre o nome; depois é só tocar em <b>Usar</b>. O nome fica gravado em cada setor avaliado e vai no pacote enviado. No topo de cada setor dá para trocar, se outra pessoa assumir o aparelho.</li></ol>"],
 ["2. A tela do setor",
  "<p>Escolha o setor na caixa do topo. A tela do setor é o ponto de partida e tem, nesta ordem:</p>"+
- "<ul><li><b>O que existe neste setor</b>: toque no que há ali (ruído, calor, AEP…). O app mostra em laranja o que foi marcado e ainda não tem registro.</li>"+
+ "<ul><li><b>No topo, o setor</b>: o nome do setor (setor criado em campo tem o nome escrito ali; o que vem do SGG já vem com nome) e <b>Como é o ambiente</b>: tipo, piso, paredes e cobertura, com o botão <b>Mais do ambiente</b> para o resto.</li>"+
+ "<li><b>Outro setor</b>: toque em <b>+ Setor</b>, na barra de baixo. Ele abre já pedindo o nome. Para passar de um setor a outro, use a caixa no alto da tela.</li>"+
+ "<li><b>O que existe neste setor</b>: toque no que há ali (ruído, calor, AEP…). O app mostra em laranja o que foi marcado e ainda não tem registro.</li>"+
  "<li><b>Coletar</b>: botões grandes para Medições, AEP, Fotos, Ambiente, Acidente, Químicos, Biológicos, Achados, Ouvir trabalhador e Identificação.</li>"+
  "<li><b>Medições em andamento e retornos</b>: registre com quem ficou o dosímetro e a hora, ou o que ficou para outro dia.</li>"+
  "<li><b>EPI e EPC do setor</b>: anote o que viu em uso, mesmo sem saber o risco.</li>"+
