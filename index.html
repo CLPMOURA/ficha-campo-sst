@@ -507,6 +507,38 @@ function cardPM(){
    '<label>Observações</label><textarea oninput="setPM('+i+',\'obs\',this.value)" placeholder="atividade no período, pausas, o que aconteceu">'+esc(m.obs||"")+'</textarea></div>';});
  return h+'<button class="btn add" onclick="addPM()">+ Medição em andamento ou retorno</button></div>';
 }
+/* ---- medidas de controle já implementadas ----
+   O que a empresa JÁ faz para controlar o risco (não é recomendação nem plano de ação).
+   Fica no setor; a ligação com um risco é opcional e pode ser feita depois.            */
+const MI_TIPO=["Eliminação ou substituição","Proteção coletiva (EPC)","Administrativa / organização do trabalho","Treinamento / capacitação","Sinalização","Manutenção / inspeção","Saúde (exames, vacinação)","Outra"];
+const MI_EFIC=["Não deu para avaliar","Sim, funciona","Funciona em parte","Não funciona"];
+const MI_RAPIDO=[["Treinamento registrado",3],["Procedimento escrito / ordem de serviço",2],["Sinalização de segurança",4],["Pausas ou rodízio",2],
+ ["Manutenção preventiva",5],["Exaustão ou ventilação",1],["Proteção de máquina",1],["Piso antiderrapante",1],["Limpeza e organização",2],
+ ["Vacinação em dia",6],["Permissão de trabalho",2],["Extintores inspecionados",5]];
+function miL(){return atual.medImpl=atual.medImpl||[];}
+function addMI(txt,tp){miL().push({medida:txt||"",tipo:MI_TIPO[tp==null?2:tp],risco:"",eficaz:MI_EFIC[0],evidencia:"",fotos:[]});salvar(false);render();}
+function setMI(i,k,v){miL()[i][k]=v;}
+function delMI(i){if(!confirm("Remover esta medida?"))return;miL().splice(i,1);salvar(false);render();}
+function cardMI(){
+ const L=miL(),sel=(arr,v,fn)=>'<select onchange="'+fn+'">'+arr.map(a=>'<option '+(v===a?"selected":"")+'>'+esc(a)+'</option>').join("")+'</select>';
+ const riscos=["Ainda não sei / vale para vários"].concat((atual.riscos||[]).map(r=>r.risco||r.orig).filter(Boolean));
+ let h='<div class="card"><h2>Medidas de controle já implementadas'+(L.length?(' <span class="pill">'+L.length+'</span>'):'')+'</h2>'+
+  '<p class="hint">O que a empresa <b>já faz</b> para controlar os riscos deste setor, além de EPI e EPC: treinamento, procedimento, pausas, manutenção, sinalização. Não é recomendação.</p>';
+ L.forEach((m,i)=>{
+  h+='<div class="row"><div class="top"><span class="ttl">Medida '+(i+1)+'</span><button class="btn del" onclick="delMI('+i+')">remover</button></div>'+
+   '<label>O que é feito</label><textarea oninput="setMI('+i+',\'medida\',this.value)" placeholder="ex.: treinamento de NR-12 para os operadores da serra, com lista de presença">'+esc(m.medida||"")+'</textarea>'+
+   '<label>Tipo</label>'+sel(MI_TIPO,m.tipo,"setMI("+i+",'tipo',this.value)")+
+   '<label>Para qual risco</label>'+sel(riscos,m.risco||riscos[0],"setMI("+i+",'risco',this.value===\'"+riscos[0]+"\'?\'\':this.value)")+
+   '<label>Está funcionando?</label>'+sel(MI_EFIC,m.eficaz,"setMI("+i+",'eficaz',this.value)")+
+   '<label>Como você confirmou</label><input value="'+esc(m.evidencia||"")+'" oninput="setMI('+i+',\'evidencia\',this.value)" placeholder="ex.: vi no local; mostraram o certificado; relato do líder">'+
+   '<label>Fotos</label><div class="foto-slot" data-p="medImpl.'+i+'"></div></div>';});
+ const usados=L.map(m=>norm(m.medida));
+ const chips=MI_RAPIDO.filter(x=>usados.indexOf(norm(x[0]))<0);
+ h+='<button class="btn add" onclick="addMI()">+ Medida implementada</button>';
+ if(chips.length)h+='<p class="muted" style="margin:10px 0 4px;font-size:12px">Ou toque numa das mais comuns e complete depois:</p><div class="chips">'+
+  chips.map(x=>'<button type="button" class="chip" onclick="addMI(\''+x[0]+'\','+x[1]+')">'+esc(x[0])+'</button>').join("")+'</div>';
+ return h+'</div>';
+}
 /* ---- risco novo em três campos ---- */
 function riscoRapido(){const g=id=>((document.getElementById(id)||{}).value||"").trim();const q=g("rq1");
  if(!q){toast("Diga qual é o risco.");return;}
@@ -551,6 +583,7 @@ function viewSetor(){
   '<p class="hint">Anote o que você viu em uso, mesmo sem saber ainda a qual risco pertence. A ligação com o risco é feita depois.</p>'+
   '<label>EPI em uso (nome e CA)</label><div class="lst-slot" data-t="epi" data-p="epiSetor"></div>'+
   '<label style="margin-top:12px">EPC existente</label><div class="lst-slot" data-t="epc" data-p="epiSetor"></div></div>';
+ h+=cardMI();
  const novos=(atual.riscos||[]).filter(r=>r._tipo==="novo"&&r.risco);
  h+='<div class="card"><h2>Risco novo'+(novos.length?(' <span class="pill">'+novos.length+'</span>'):'')+'</h2>'+
   '<p class="hint">Viu um risco que não está na lista do SGG? Três campos bastam em campo.</p>'+
@@ -1719,6 +1752,10 @@ function exportarSGG(){salvar(false);
        return (it.length||g.nota)?{existe_no_setor:it,ainda_sem_registro:faltaNoSetor(f),observacoes:g.nota||undefined}:undefined;})(),
      epi_epc_do_setor:(function(){const e=f.epiSetor||{};return ((e.epis||[]).length||(e.epcs||[]).length)?
        {_nota:"vistos em uso no setor, ainda sem ligacao com um risco",epis:e.epis||[],epcs:e.epcs||[]}:undefined;})(),
+     medidas_de_controle_implementadas:(f.medImpl||[]).filter(m=>String(m.medida||"").trim()).length?
+       {_nota:"o que a empresa JA faz (medidas existentes). Nao sao recomendacoes nem plano de acao.",
+        itens:f.medImpl.filter(m=>String(m.medida||"").trim()).map(m=>({medida:m.medida,tipo:m.tipo,risco:m.risco||"nao vinculada a um risco",
+          esta_funcionando:m.eficaz,como_foi_confirmado:m.evidencia||undefined,fotos:(m.fotos||[]).length||undefined,registrado_por:m._por||undefined}))}:undefined,
      medicoes_em_andamento_e_retornos:(f.pendMed||[]).length?f.pendMed:undefined,
      aep_por_funcionario:(f.aeps||[]).length?[{funcionario:f.ergoFunc||"",assinada:!!f.ergoAssinatura,itens:aep}].concat(
        f.aeps.map(a=>({funcionario:a.func||"",data:a.data||undefined,assinada:!!a.assinatura,itens:aepPayload({ergo:a.ergo})}))):undefined,
@@ -4971,6 +5008,7 @@ function fotosDaFicha(f){
  ((f.amb||{}).fotos||[]).forEach(p=>add(p,"Ambiente"));
  (f.ergoFotos||[]).forEach(p=>add(p,"Ergonomia"));
  (f.aeps||[]).forEach(a=>(a.fotos||[]).forEach(p=>add(p,"Ergonomia",a.func||"")));
+ (f.medImpl||[]).forEach(m=>(m.fotos||[]).forEach(p=>add(p,"Medida de controle",m.medida||"")));
  (f.acidFotos||[]).forEach(p=>add(p,"Acidente"));
  ((f.cond||{}).altFotos||[]).forEach(p=>add(p,"Trabalho em altura"));
  ((f.cond||{}).confFotos||[]).forEach(p=>add(p,"Espaco confinado"));
@@ -5024,7 +5062,7 @@ async function exportarFotosZip(){
    já aplicada, assinaturas e a planilha de legendas. Cada arquivo leva o nome da
    empresa, de quem coletou, a data e a hora. O envio usa o compartilhamento do
    Android (Drive, WhatsApp); se o aparelho não permitir, baixa um ZIP.           */
-const APP_VERSAO="2.3.0";
+const APP_VERSAO="2.4.0";
 const APP_DATA="11/12/2026";
 try{document.getElementById("hver").textContent="v"+APP_VERSAO;}catch(e){}
 function aparelho(){let v=lsGet(APPKEY+"_aparelho",null);
@@ -5183,7 +5221,7 @@ function jSomar(dst,src,key,quem,rel){
 }
 function jFicha(dst,inc,quem,rel){
  const nomeS=dst.ident.setor||"(setor)";
- ["ilum","quimicos","quimicosUso","biologicos","oitiva","fotos","pendMed","ges","funcFora","aeps","turnos","acidFotos"].forEach(k=>jSomar(dst,inc,k,quem,rel));
+ ["ilum","quimicos","quimicosUso","biologicos","oitiva","fotos","pendMed","medImpl","ges","funcFora","aeps","turnos","acidFotos"].forEach(k=>jSomar(dst,inc,k,quem,rel));
  if(inc.fisicos){if(!dst.fisicos)dst.fisicos={};Object.keys(inc.fisicos).forEach(k=>jSomar(dst.fisicos,inc.fisicos,k,quem,rel));}
  /* funcionários fora da lista passam a valer aqui também */
  (inc.funcFora||[]).forEach(x=>{if(!dst.funcionarios)dst.funcionarios=[];if(!dst.funcionarios.some(f=>norm(f.nome)===norm(x.nome)))dst.funcionarios.push(x);});
