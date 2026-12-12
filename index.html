@@ -128,10 +128,13 @@ dialog .df{padding:10px 14px;display:flex;gap:8px;border-top:1px solid var(--lin
 <button class="btn ghost" style="width:100%;margin-bottom:8px" onclick="fecharMais();exportarSGG()">Arquivo SGG (só os dados)</button>
 <button class="btn ghost" style="width:100%;margin-bottom:8px" onclick="fecharMais();exportarFotosZip()">Fotos SGG (ZIP)</button>
 <button class="btn ghost" style="width:100%;margin-bottom:8px" onclick="fecharMais();exportar()">Backup das fichas</button>
-<button class="btn ghost" style="width:100%;margin-bottom:8px" onclick="fecharMais();trocarAparelho()">Nome de quem usa este aparelho</button>
+<button class="btn ghost" style="width:100%;margin-bottom:8px" onclick="fecharMais();trocarAparelho()">Nome do avaliador</button>
 <button class="btn ghost" style="width:100%" onclick="fecharMais();document.getElementById('dumpBruto').click()">Diagnóstico (exportação bruta)</button>
 </div>
 <div class="df"><button class="btn del" onclick="fecharMais()">Fechar</button></div></dialog>
+<dialog id="avdlg"><div class="dh">Avaliador</div>
+<div class="dc" id="avbody"></div>
+<div class="df"><button class="btn del" onclick="document.getElementById('avdlg').close()">Fechar</button></div></dialog>
 <dialog id="manualdlg"><div class="dh">Como usar o app</div>
 <div class="dc" id="manualbody" style="max-height:70vh;overflow:auto"></div>
 <div class="df"><button class="btn del" onclick="document.getElementById('manualdlg').close()">Fechar</button></div></dialog>
@@ -587,7 +590,7 @@ function delGES(i){if(!confirm("Remover este grupo?"))return;gesL().splice(i,1);
 function viewSetor(){
  const g=geral(),c=contaSetor();
  const falta=GERAL.filter(x=>g.itens[x[0]]&&!c[x[0]]).map(x=>x[1]);
- let h=avisoSubsetor()+'<div class="card"><h2>'+esc(atual.ident.setor||"Setor")+'</h2>'+
+ let h=avisoSubsetor()+'<div class="card">'+avaliadorHTML(true)+'<h2>'+esc(atual.ident.setor||"Setor")+'</h2>'+
   '<p class="hint">Marque o que existe neste setor. Vira a lista do que falta avaliar aqui.</p>'+
   '<div style="display:flex;flex-wrap:wrap;gap:8px">'+
   GERAL.map(x=>{const on=!!g.itens[x[0]],n=c[x[0]];
@@ -1789,6 +1792,7 @@ function exportarSGG(){salvar(false);
      _subsetor:f.subsetor?{candidato_a_setor_novo:true,setor_pai:f.paiSetor||"",
        nota:"criado em campo; decidir se vira setor no SGG ou permanece agrupado no setor-pai"}:undefined,
      _referencia_campo:{unidade:f.ident.unidade,cargos:f.ident.ghe,n_trabalhadores:f.ident.ntrab,lider_ou_gestor:f.ident.lider||undefined,nota:"apoio de campo — NAO gravado no SGG"},
+     avaliado_por:f.avaliador||undefined,
      visao_geral_do_setor:(function(){const g=f.geral||{},it=GERAL.filter(x=>(g.itens||{})[x[0]]).map(x=>x[1]);
        return (it.length||g.nota)?{existe_no_setor:it,ainda_sem_registro:faltaNoSetor(f),observacoes:g.nota||undefined}:undefined;})(),
      epi_epc_do_setor:(function(){const e=f.epiSetor||{};return ((e.epis||[]).length||(e.epcs||[]).length)?
@@ -1868,7 +1872,7 @@ function idxPut(meta){const ix=idxGet();const i=ix.findIndex(x=>x.id===meta.id);
 function viewInicio(){
  const ix=idxGet();
  let h='<div class="card"><h2>Ficha de Campo SST</h2>'+
-  '<p class="hint">Coleta de dados em campo para avaliação de riscos. O app não guarda dados de cliente: você importa o arquivo da empresa no início do trabalho e exporta ao final.</p></div>';
+  '<p class="hint">Coleta de dados em campo para avaliação de riscos. O app não guarda dados de cliente: você importa o arquivo da empresa no início do trabalho e exporta ao final.</p>'+avaliadorHTML(false)+'</div>';
  if(ix.length){
   h+='<div class="card"><h2>Empresas avaliadas neste aparelho</h2><p class="hint">Toque em Abrir para voltar a qualquer uma. Os dados ficam guardados neste aparelho mesmo depois do envio.</p>';
   ix.forEach(e=>{
@@ -5103,15 +5107,45 @@ async function exportarFotosZip(){
    já aplicada, assinaturas e a planilha de legendas. Cada arquivo leva o nome da
    empresa, de quem coletou, a data e a hora. O envio usa o compartilhamento do
    Android (Drive, WhatsApp); se o aparelho não permitir, baixa um ZIP.           */
-const APP_VERSAO="2.4.1";
+const APP_VERSAO="2.4.2";
 const APP_DATA="11/12/2026";
 try{document.getElementById("hver").textContent="v"+APP_VERSAO;}catch(e){}
 function aparelho(){let v=lsGet(APPKEY+"_aparelho",null);
  if(!v||!v.id){v={id:"AP"+Date.now().toString(36)+Math.random().toString(36).slice(2,6),nome:""};lsSet(APPKEY+"_aparelho",v);}
  return v;}
 function trocarAparelho(){const v=aparelho();
- const n=prompt("Nome de quem usa este aparelho (vai no pacote enviado):",v.nome||"");
- if(n===null)return false; v.nome=n.trim(); lsSet(APPKEY+"_aparelho",v); verInfo(); return true;}
+ /* cadastro de avaliadores deste aparelho: escolhe um já cadastrado ou cadastra na hora */
+ const L=avalLista(); if(v.nome&&!L.some(x=>norm(x)===norm(v.nome))){L.push(v.nome);lsSet(APPKEY+"_avaliadores",L);}
+ const d=document.getElementById("avdlg");
+ document.getElementById("avbody").innerHTML=
+  (L.length?('<p class="muted" style="margin:0 0 6px">Toque em quem está avaliando agora:</p>'+
+    L.map((n,i)=>'<div class="listed"><span><b>'+esc(n)+'</b>'+(norm(n)===norm(v.nome||"")?' <span class="pill">em uso</span>':'')+'</span>'+
+     '<span style="display:flex;gap:6px"><button class="btn primary" style="min-height:40px" onclick="avalUsar('+i+')">Usar</button>'+
+     '<button class="btn del" style="min-height:40px" onclick="avalRemover('+i+')">×</button></span></div>').join(""))
+   :'<p class="muted" style="margin:0 0 6px">Nenhum avaliador cadastrado neste aparelho ainda.</p>')+
+  '<label style="margin-top:12px">Cadastrar outro avaliador</label>'+
+  '<div class="addrow"><input id="avnovo" data-nomic="1" placeholder="nome completo"><button style="min-height:44px" onclick="avalNovo()">+</button></div>'+
+  '<p class="muted" style="margin:8px 0 0;font-size:12px">O nome vai em cada setor avaliado e no pacote enviado. O cadastro fica só neste aparelho.</p>';
+ if(!d.open)d.showModal(); return false;}
+function avalLista(){const l=lsGet(APPKEY+"_avaliadores",[]);return Array.isArray(l)?l:[];}
+function avalDefinir(n){const v=aparelho();v.nome=n;lsSet(APPKEY+"_aparelho",v);verInfo();
+ if(atual&&aba==="setor"&&n){atual.avaliador=n;salvar(false);}
+ try{document.getElementById("avdlg").close();}catch(e){} try{render();}catch(e){} if(n)toast("Avaliador: "+n);}
+function avalUsar(i){const n=avalLista()[i];if(n)avalDefinir(n);}
+function avalNovo(){const n=((document.getElementById("avnovo")||{}).value||"").trim();if(!n){toast("Escreva o nome antes de tocar no +.");return;}
+ const L=avalLista();if(!L.some(x=>norm(x)===norm(n))){L.push(n);lsSet(APPKEY+"_avaliadores",L);}avalDefinir(n);}
+function avalRemover(i){const L=avalLista();if(!confirm("Tirar "+L[i]+" do cadastro deste aparelho? O que já foi avaliado por essa pessoa não muda."))return;
+ const era=L[i];L.splice(i,1);lsSet(APPKEY+"_avaliadores",L);const v=aparelho();if(norm(v.nome||"")===norm(era)){v.nome="";lsSet(APPKEY+"_aparelho",v);}
+ trocarAparelho();try{render();}catch(e){}}
+/* faixa com o nome do avaliador: na tela de empresas e no topo de cada setor */
+function avaliadorHTML(noSetor){
+ const dev=aparelho().nome||"", n=noSetor?(atual.avaliador||dev):dev;
+ if(noSetor&&!atual.avaliador&&dev)atual.avaliador=dev;
+ return '<div class="listed" style="margin:0 0 10px;'+(n?'':'border-color:var(--laranja)')+'"><span>'+
+  (n?('<span class="muted">Avaliador'+(noSetor?' deste setor':'')+'</span><br><b>'+esc(n)+'</b>')
+    :'<b style="color:var(--laranja)">Informe o nome do avaliador</b><br><span class="muted">Vai em cada setor avaliado e no pacote enviado.</span>')+
+  '</span><button class="btn ghost" style="min-height:40px" onclick="trocarAparelho()">'+(n?'Trocar':'Informar')+'</button></div>';
+}
 function fecharMais(){try{document.getElementById("maisdlg").close();}catch(e){}}
 function abrirMais(){verInfo();document.getElementById("maisdlg").showModal();}
 function verInfo(){const el=document.getElementById("verinfo");if(!el)return;
@@ -5136,7 +5170,7 @@ async function enviarColeta(){
  salvar(false);
  try{document.querySelector("#envdlg .dh").textContent="Enviar coleta";}catch(e){}
  if(!fichas||!fichas.length){toast("Nada a enviar: nenhum setor nesta empresa.");return;}
- if(!aparelho().nome){ if(!trocarAparelho())return; }
+ if(!aparelho().nome){ trocarAparelho(); toast("Escolha o avaliador e toque em Enviar coleta de novo."); return; }
  const body=document.getElementById("envbody"),foot=document.getElementById("envfoot"),dlg=document.getElementById("envdlg");
  const fechar='<button class="btn del" onclick="document.getElementById(\'envdlg\').close()">Fechar</button>';
  body.innerHTML='<p style="margin:0">Montando o pacote da coleta…</p>';foot.innerHTML='';
@@ -5370,7 +5404,7 @@ const MANUAL=[
 ["1. Antes de sair para o campo",
  "<ol><li>Abra o app com internet. Se aparecer a faixa verde <b>Há uma versão nova</b>, toque em <b>Atualizar</b>. A versão em uso aparece no topo, ao lado do nome do app.</li>"+
  "<li>Na tela de empresas, importe o arquivo da empresa (o JSON tirado do SGG) ou use <b>Nova ficha em branco</b>.</li>"+
- "<li>Em <b>Mais → Nome de quem usa este aparelho</b>, confira o seu nome. Ele vai junto em tudo o que você enviar.</li></ol>"],
+ "<li>Escolha o <b>avaliador</b> na tela de empresas (ou em Mais → Nome do avaliador). Na primeira vez, cadastre o nome; depois é só tocar em <b>Usar</b>. O nome fica gravado em cada setor avaliado e vai no pacote enviado. No topo de cada setor dá para trocar, se outra pessoa assumir o aparelho.</li></ol>"],
 ["2. A tela do setor",
  "<p>Escolha o setor na caixa do topo. A tela do setor é o ponto de partida e tem, nesta ordem:</p>"+
  "<ul><li><b>O que existe neste setor</b>: toque no que há ali (ruído, calor, AEP…). O app mostra em laranja o que foi marcado e ainda não tem registro.</li>"+
