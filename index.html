@@ -1931,15 +1931,19 @@ function viewInicio(){
   (ix.length?'':btNova)+'</div>'+
   '<div class="card">'+avaliadorHTML(false).replace('margin:0 0 10px','margin:0')+'</div>';
  if(ix.length){
-  h+='<div class="card"><h2>Continuar</h2><p class="hint">Empresas que estão neste aparelho.</p>';
+  h+='<div class="card"><h2>Empresas neste aparelho</h2><p class="hint">Cada quadro abaixo é uma empresa cuja avaliação foi começada neste celular. Toque em Abrir para continuar de onde parou.</p>';
   ix.forEach(e=>{
-    h+='<div class="row"><div class="top"><span class="ttl">'+esc(e.nome||e.id)+'</span></div>'+
-      '<p class="muted">'+esc(e.fantasia||"")+(e.cidade?(" · "+esc(e.cidade)+"/"+esc(e.uf||"")):"")+
-      ' · '+(e.nsetores||0)+' setor(es) · importado em '+esc(isoParaBR(String(e.importado||"").slice(0,10))||e.importado||"—")+'</p>'+
+    const emBranco=String(e.id).indexOf("branco_")===0, rs=empResumo(e.id), desde=esc(isoParaBR(String(e.importado||"").slice(0,10))||e.importado||"—");
+    const semNome=emBranco&&(!rs.nome);
+    h+='<div class="row"><div class="top"><span class="ttl">'+esc(emBranco?(rs.nome||"Empresa sem nome"):(e.nome||e.id))+'</span></div>'+
+      '<p class="muted">'+(e.fantasia?esc(e.fantasia)+" · ":"")+(e.cidade?(esc(e.cidade)+"/"+esc(e.uf||"")+" · "):"")+
+      (emBranco?('Criada em branco neste aparelho em '+desde+', sem dados do SGG'):('Dados do SGG carregados em '+desde))+'</p>'+
+      '<p class="muted" style="margin:2px 0 0">'+rs.total+' setor(es) · '+(rs.comRegistro?(rs.comRegistro+' com algum registro de campo'):'<b>nenhum registro de campo ainda</b>')+'</p>'+
       (function(){const ev=lsGet(APPKEY+"_envio_"+e.id,null);
-        return ev?('<p style="margin:4px 0 0;color:var(--verde);font-weight:600">Coleta enviada em '+esc(isoParaBR(String(ev.quando).slice(0,10)))+' às '+esc(String(ev.quando).slice(11))+'</p>')
-                 :'<p style="margin:4px 0 0;color:var(--laranja);font-weight:600">Coleta ainda não enviada</p>';})()+
-      '<button class="btn primary" style="width:100%;margin-top:6px" onclick="abrirEmpresa(\''+esc(e.id)+'\')">Abrir</button>'+
+        if(ev)return '<p style="margin:4px 0 0;color:var(--verde);font-weight:600">Enviada ao escritório em '+esc(isoParaBR(String(ev.quando).slice(0,10)))+' às '+esc(String(ev.quando).slice(11))+'</p>';
+        return rs.comRegistro?'<p style="margin:4px 0 0;color:var(--laranja);font-weight:600">O que foi coletado ainda não foi enviado ao escritório</p>'
+          :(semNome?'<p class="muted" style="margin:4px 0 0">Parece um teste ou um começo que não foi adiante. Se não for usar, pode apagar abaixo.</p>':'');})()+
+      '<button class="btn primary" style="width:100%;margin-top:6px" onclick="abrirEmpresa(\''+esc(e.id)+'\')">'+(rs.comRegistro?'Abrir e continuar':'Abrir e começar')+'</button>'+
       '<details style="margin-top:8px"><summary style="font-size:12px;font-weight:400;color:var(--mut)">Apagar esta empresa do aparelho</summary><div class="inner">'+
       '<p class="muted" style="margin:0 0 6px">Apaga do aparelho a empresa e tudo o que foi coletado nela. Use só depois de enviar a coleta e conferir que ela chegou. Não dá para desfazer.</p>'+
       '<button class="btn del" onclick="removerEmpresa(\''+esc(e.id)+'\')">Apagar do aparelho</button></div></details></div>';
@@ -1949,6 +1953,20 @@ function viewInicio(){
  if(ix.length)h+=btNova;
  return h;
 }
+/* resumo de uma empresa guardada, para a primeira tela dizer o que há nela sem precisar abrir */
+function empResumo(id){
+ const r={total:0,comRegistro:0,nome:""};
+ try{const L=JSON.parse(localStorage.getItem(APPKEY+"_f_"+id)||"[]")||[];
+  r.total=L.length; if(L[0]&&L[0].ident)r.nome=String(L[0].ident.empresa||"").trim();
+  L.forEach(f=>{if(!f)return;const fi=f.fisicos||{};
+   const tem=Object.keys((f.geral||{}).itens||{}).some(k=>f.geral.itens[k]&&!(f.geral.pre))||String((f.geral||{}).nota||"").trim()||
+    (f.fotos||[]).length||(f.pendMed||[]).length||(f.medImpl||[]).length||(f.oitiva||[]).length||(f.aeps||[]).length||(f.ilum||[]).length||
+    (f.quimicos||[]).length||(f.biologicos||[]).length||Object.keys(fi).some(k=>(fi[k]||[]).length)||
+    (f.ergo||[]).some(x=>x&&x.s)||(f.acidente||[]).some(x=>x&&x.s)||(f.riscos||[]).some(x=>x._tipo==="novo"||(x.acao&&x.acao!=="manter"))||
+    ((f.epiSetor||{}).epis||[]).length||((f.epiSetor||{}).epcs||[]).length;
+   if(tem)r.comRegistro++;});
+ }catch(e){}
+ return r;}
 /* segunda tela: como começar uma empresa que ainda não está no aparelho */
 let INI_MODO="frente";
 function iniModo(m){INI_MODO=m;render();window.scrollTo(0,0);}
@@ -5175,7 +5193,7 @@ async function exportarFotosZip(){
    já aplicada, assinaturas e a planilha de legendas. Cada arquivo leva o nome da
    empresa, de quem coletou, a data e a hora. O envio usa o compartilhamento do
    Android (Drive, WhatsApp); se o aparelho não permitir, baixa um ZIP.           */
-const APP_VERSAO="2.6.0";
+const APP_VERSAO="2.6.1";
 const APP_DATA="11/12/2026";
 try{document.getElementById("hver").textContent="v"+APP_VERSAO;}catch(e){}
 function aparelho(){let v=lsGet(APPKEY+"_aparelho",null);
