@@ -122,7 +122,8 @@ dialog .df{padding:10px 14px;display:flex;gap:8px;border-top:1px solid var(--lin
 <dialog id="maisdlg"><div class="dh">Mais opções</div>
 <div class="dc">
 <p class="muted" id="verinfo" style="margin:0 0 10px"></p>
-<button class="btn primary" style="width:100%;margin-bottom:8px" onclick="buscarAtualizacao()">Buscar atualização do app</button>
+<button class="btn primary" style="width:100%;margin-bottom:8px" onclick="fecharMais();abrirManual()">Como usar (manual)</button>
+<button class="btn ghost" style="width:100%;margin-bottom:8px" onclick="buscarAtualizacao()">Buscar atualização do app</button>
 <button class="btn ghost" style="width:100%;margin-bottom:8px" onclick="fecharMais();abrirJuntar()">Juntar coleta de outro aparelho</button>
 <button class="btn ghost" style="width:100%;margin-bottom:8px" onclick="fecharMais();exportarSGG()">Arquivo SGG (só os dados)</button>
 <button class="btn ghost" style="width:100%;margin-bottom:8px" onclick="fecharMais();exportarFotosZip()">Fotos SGG (ZIP)</button>
@@ -131,6 +132,9 @@ dialog .df{padding:10px 14px;display:flex;gap:8px;border-top:1px solid var(--lin
 <button class="btn ghost" style="width:100%" onclick="fecharMais();document.getElementById('dumpBruto').click()">Diagnóstico (exportação bruta)</button>
 </div>
 <div class="df"><button class="btn del" onclick="fecharMais()">Fechar</button></div></dialog>
+<dialog id="manualdlg"><div class="dh">Como usar o app</div>
+<div class="dc" id="manualbody" style="max-height:70vh;overflow:auto"></div>
+<div class="df"><button class="btn del" onclick="document.getElementById('manualdlg').close()">Fechar</button></div></dialog>
 <dialog id="envdlg"><div class="dh">Enviar coleta</div>
 <div class="dc" id="envbody"></div>
 <div class="df" id="envfoot"></div></dialog>
@@ -539,6 +543,37 @@ function cardMI(){
   chips.map(x=>'<button type="button" class="chip" onclick="addMI(\''+x[0]+'\','+x[1]+')">'+esc(x[0])+'</button>').join("")+'</div>';
  return h+'</div>';
 }
+/* as mesmas medidas, vistas de dentro do risco: lista as ligadas a ele e deixa incluir outra já ligada */
+function miNoRisco(r){
+ const w=document.createElement("div"); const nomeR=r.risco||r.orig||"";
+ function dr(){
+  w.innerHTML='<label>Medidas de controle já implementadas (o que a empresa já faz)</label>';
+  const L=miL(); let n=0;
+  L.forEach((m,idx)=>{ if(!nomeR||norm(m.risco||"")!==norm(nomeR))return; n++;
+   const l=document.createElement("div"); l.className="listed";
+   const sp=document.createElement("span"); sp.innerHTML='<strong>'+esc(m.medida||"(sem descrição)")+'</strong><br><span class="muted">'+esc(m.tipo||"")+'</span>';
+   const s=document.createElement("select"); s.style.cssText="margin-top:5px"; s.dataset.notb="1";
+   MI_EFIC.forEach(e=>{const o=document.createElement("option");o.textContent=e;if(m.eficaz===e)o.selected=true;s.appendChild(o);});
+   s.onchange=ev=>{m.eficaz=ev.target.value;salvar(false);};
+   sp.appendChild(s);
+   const b=document.createElement("button"); b.className="btn del"; b.textContent="×"; b.style.minHeight="40px";
+   b.onclick=()=>{if(!confirm("Remover esta medida?"))return;L.splice(idx,1);salvar(false);dr();};
+   l.appendChild(sp); l.appendChild(b); w.appendChild(l); });
+  if(!n){const p=document.createElement("p");p.className="muted";p.style.margin="4px 0";p.textContent="Nenhuma medida implementada registrada para este risco.";w.appendChild(p);}
+  if(!nomeR){const p=document.createElement("p");p.className="muted";p.style.margin="4px 0";p.textContent="Dê um nome ao risco para poder ligar medidas a ele.";w.appendChild(p);return;}
+  const row=document.createElement("div"); row.className="addrow";
+  const ni=document.createElement("input"); ni.placeholder="ex.: treinamento, procedimento, pausas, manutenção";
+  const ab=document.createElement("button"); ab.textContent="+"; ab.style.minHeight="44px";
+  ab.onclick=()=>{const t=ni.value.trim(); if(!t){toast("Escreva a medida antes de tocar no +.");return;}
+   L.push({medida:t,tipo:MI_TIPO[2],risco:nomeR,eficaz:MI_EFIC[0],evidencia:"",fotos:[]});salvar(false);dr();};
+  row.appendChild(ni); row.appendChild(ab); w.appendChild(row);
+  const h=document.createElement("p"); h.className="muted"; h.style.cssText="margin:4px 0 0;font-size:12px";
+  h.textContent="Tipo, evidência e fotos da medida ficam na tela do setor, em Medidas de controle já implementadas.";
+  w.appendChild(h);
+  setTimeout(attachTools,0);
+ }
+ dr(); return w;
+}
 /* ---- risco novo em três campos ---- */
 function riscoRapido(){const g=id=>((document.getElementById(id)||{}).value||"").trim();const q=g("rq1");
  if(!q){toast("Diga qual é o risco.");return;}
@@ -863,6 +898,11 @@ function cardRisco(r,i){
    (r._aft?'<p class="muted">Incluído por apontamento da AFT — confirmar em campo.</p>':'')+
    '<div class="body" style="'+(open?'':'display:none')+'"></div>';
  if(open)c.querySelector(".body").appendChild(formRisco(r,i));
+ /* risco mantido não abre o formulário: as medidas já implementadas ficam à mão mesmo assim */
+ else if(r.acao!=="eliminar"){const d=document.createElement("details");d.style.marginTop="6px";
+  const n=miL().filter(m=>norm(m.risco||"")===norm(r.risco||r.orig||"")).length;
+  d.innerHTML='<summary>Medidas já implementadas'+(n?(' <span class="pill">'+n+'</span>'):'')+'</summary>';
+  const inr=document.createElement("div");inr.className="inner";inr.appendChild(miNoRisco(r));d.appendChild(inr);c.appendChild(d);}
  return c;
 }
 function avisoProb(r){
@@ -1146,6 +1186,7 @@ function formRisco(r,i){
  f.appendChild(epiPicker(r.epis,"epi"));
  const lbC=document.createElement("label");lbC.textContent="EPCs utilizados";f.appendChild(lbC);
  f.appendChild(epiPicker(r.epcs,"epc"));
+ f.appendChild(miNoRisco(r));
  f.appendChild(lst("Medidas recomendadas",r.medidas,"uma por vez"));
  f.appendChild(fld("Observações",r.observacoes,v=>rset(i,"observacoes",v)));
  const pv=document.createElement("div");pv.className="quantbox";pv.innerHTML='<label style="margin-top:0"><b>Previdenciário</b></label>';
@@ -5062,7 +5103,7 @@ async function exportarFotosZip(){
    já aplicada, assinaturas e a planilha de legendas. Cada arquivo leva o nome da
    empresa, de quem coletou, a data e a hora. O envio usa o compartilhamento do
    Android (Drive, WhatsApp); se o aparelho não permitir, baixa um ZIP.           */
-const APP_VERSAO="2.4.0";
+const APP_VERSAO="2.4.1";
 const APP_DATA="11/12/2026";
 try{document.getElementById("hver").textContent="v"+APP_VERSAO;}catch(e){}
 function aparelho(){let v=lsGet(APPKEY+"_aparelho",null);
@@ -5322,6 +5363,60 @@ async function juntarArquivos(files){
    '<p class="muted" style="margin:10px 0 0">NR-24 e PAE do outro aparelho não entram na junção. Se algo ficou errado, use Desfazer.</p>';
   foot.innerHTML='<button class="btn ghost" onclick="desfazerJuncao()">Desfazer</button>'+fechar;
  }catch(e){erro(String(e&&e.message||e));}
+}
+/* ==================== MANUAL DE USO ====================
+   Fica dentro do app para funcionar sem sinal e acompanhar a versão instalada. */
+const MANUAL=[
+["1. Antes de sair para o campo",
+ "<ol><li>Abra o app com internet. Se aparecer a faixa verde <b>Há uma versão nova</b>, toque em <b>Atualizar</b>. A versão em uso aparece no topo, ao lado do nome do app.</li>"+
+ "<li>Na tela de empresas, importe o arquivo da empresa (o JSON tirado do SGG) ou use <b>Nova ficha em branco</b>.</li>"+
+ "<li>Em <b>Mais → Nome de quem usa este aparelho</b>, confira o seu nome. Ele vai junto em tudo o que você enviar.</li></ol>"],
+["2. A tela do setor",
+ "<p>Escolha o setor na caixa do topo. A tela do setor é o ponto de partida e tem, nesta ordem:</p>"+
+ "<ul><li><b>O que existe neste setor</b>: toque no que há ali (ruído, calor, AEP…). O app mostra em laranja o que foi marcado e ainda não tem registro.</li>"+
+ "<li><b>Coletar</b>: botões grandes para Medições, AEP, Fotos, Ambiente, Acidente, Químicos, Biológicos, Achados, Ouvir trabalhador e Identificação.</li>"+
+ "<li><b>Medições em andamento e retornos</b>: registre com quem ficou o dosímetro e a hora, ou o que ficou para outro dia.</li>"+
+ "<li><b>EPI e EPC do setor</b>: anote o que viu em uso, mesmo sem saber o risco.</li>"+
+ "<li><b>Medidas de controle já implementadas</b>: o que a empresa já faz (treinamento, procedimento, pausas, manutenção).</li>"+
+ "<li><b>Risco novo</b>: três campos para um risco que não está na lista do SGG.</li>"+
+ "<li><b>Jornada, turnos e pessoas</b> e <b>Grupos de exposição (GES)</b>.</li>"+
+ "<li><b>Já no SGG</b>: os riscos que vieram do sistema, para consulta.</li>"+
+ "<li><b>Estabelecimento e escritório</b>: NR-24, PAE, conferência e o que é feito depois da visita.</li></ul>"+
+ "<p>Dentro de qualquer bloco, o botão <b>← Setor</b> volta para esta tela.</p>"],
+["3. Funcionário que não está na lista",
+ "<p>Em toda avaliação que pede o funcionário há o botão <b>+ Funcionário fora da lista</b>. Informe nome e função uma vez: ele passa a aparecer em todas as listas daquele setor e vai marcado no envio.</p>"],
+["4. AEP",
+ "<p>Escolha o funcionário, marque C / NC / N.A. e colha a assinatura. Para avaliar outra pessoa no mesmo setor, use <b>+ Nova AEP (outro funcionário)</b> ou <b>+ Nova AEP copiando estas respostas</b>. As AEPs já feitas ficam listadas no topo, com o botão Abrir.</p>"],
+["5. Fotos e ditado",
+ "<ul><li><b>Fotos</b>: o botão de foto pergunta Câmera ou Galeria. Pela galeria dá para escolher várias de uma vez.</li>"+
+ "<li><b>Rosto do trabalhador</b>: marque o rosto na foto. Com a tarja ligada, ele sai coberto em tudo o que for enviado.</li>"+
+ "<li><b>Ditado</b>: toque no microfone ao lado do campo e fale. Ele continua ouvindo até você tocar em <b>■ parar</b>. Na primeira vez o celular pede permissão do microfone.</li></ul>"],
+["6. Medidas implementadas e riscos",
+ "<p>Registre a medida na tela do setor ou dentro do risco (em Riscos, cada risco tem <b>Medidas já implementadas</b>). São a mesma lista. Tipo, evidência e fotos ficam na tela do setor.</p>"+
+ "<p>Atenção: <b>Medidas recomendadas</b>, dentro do risco, é outra coisa: é o que você propõe, não o que já existe.</p>"],
+["7. Enviar a coleta",
+ "<ol><li>Toque em <b>Enviar coleta</b>. O app mostra o que conferir: itens marcados sem registro, medições abertas e pendências.</li>"+
+ "<li>Toque em <b>Enviar</b> e escolha o Drive (pasta do cliente) ou o WhatsApp. Se o aparelho não compartilhar, use <b>Baixar ZIP</b>.</li>"+
+ "<li>Espere os arquivos terminarem de subir antes de sair da área com sinal.</li>"+
+ "<li>Toque em <b>Concluir e ir para as empresas</b>. Os dados continuam guardados no aparelho.</li></ol>"],
+["8. Voltar a uma empresa já avaliada",
+ "<p>Toque em <b>⇄ Empresas</b>, no topo. A lista mostra cada empresa e a data do envio. Toque em <b>Abrir</b>.</p>"],
+["9. Juntar a coleta de dois aparelhos",
+ "<ol><li>Um aparelho envia a coleta normalmente.</li>"+
+ "<li>No outro, com a mesma empresa aberta: <b>Mais → Juntar coleta de outro aparelho</b>.</li>"+
+ "<li>Selecione <b>todos</b> os arquivos recebidos: dados, legendas e fotos.</li></ol>"+
+ "<p>Nada do aparelho é apagado. O que os dois preencheram diferente fica como estava no aparelho e aparece em <b>Confira</b>. Se algo sair errado, use <b>Desfazer</b>. NR-24 e PAE não entram na junção.</p>"],
+["10. Se algo der errado",
+ "<ul><li><b>O app não atualizou</b>: feche-o por completo, abra de novo com sinal e veja a versão no topo. Ou use Mais → Buscar atualização do app.</li>"+
+ "<li><b>A foto não entra</b>: tente pela Galeria. Se persistir, anote o setor e avise.</li>"+
+ "<li><b>O ditado não funciona</b>: confira a permissão do microfone e o sinal de internet; o ditado depende dos dois.</li>"+
+ "<li><b>Medo de perder dados</b>: use Mais → Backup das fichas antes de qualquer coisa. Não limpe os dados do navegador nem desinstale o app com coleta ainda não enviada.</li>"+
+ "<li><b>Removi algo sem querer</b>: o app pede confirmação antes de remover; depois de confirmado, não há como recuperar no aparelho.</li></ul>"]
+];
+function abrirManual(){
+ document.getElementById("manualbody").innerHTML='<p class="muted" style="margin:0 0 8px">Versão do app: '+APP_VERSAO+' ('+APP_DATA+'). Toque num título para abrir.</p>'+
+  MANUAL.map((s,i)=>'<details '+(i===1?"open":"")+'><summary>'+s[0]+'</summary><div class="inner">'+s[1]+'</div></details>').join("");
+ document.getElementById("manualdlg").showModal();
 }
 /* ---- atualização do app em campo ---- */
 async function buscarAtualizacao(){
