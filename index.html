@@ -1923,13 +1923,18 @@ function idxPut(meta){const ix=idxGet();const i=ix.findIndex(x=>x.id===meta.id);
 
 let INI_GER=false;
 function iniGer(){INI_GER=!INI_GER;render();}
+/* empresa dada por concluída: sai da frente, mas continua guardada no aparelho */
+function conclGet(){const o=lsGet(APPKEY+"_concl",{});return (o&&typeof o==="object")?o:{};}
+function conclSet(id,v){const o=conclGet();if(v)o[id]=hoje();else delete o[id];lsSet(APPKEY+"_concl",o);render();
+ toast(v?"Guardada em Concluídas. Continua no aparelho.":"Voltou para a lista de avaliações em andamento.");}
 function empCartao(e,rs){
+ const feita=!!conclGet()[e.id];
  const emBranco=String(e.id).indexOf("branco_")===0, ev=lsGet(APPKEY+"_envio_"+e.id,null);
  const nome=emBranco?(rs.nome||"Empresa sem nome"):(e.nome||e.id);
- const st=ev?["Enviada","var(--verde)","#e6f4ea"]:(rs.comRegistro?["Em andamento","var(--laranja)","#fff1e0"]:["Não começada","var(--mut)","#eef1f5"]);
+ const st=feita?["Concluída","var(--verde)","#e6f4ea"]:ev?["Enviada","var(--verde)","#e6f4ea"]:(rs.comRegistro?["Em andamento","var(--laranja)","#fff1e0"]:["Não começada","var(--mut)","#eef1f5"]);
  const pct=rs.total?Math.round(100*rs.comRegistro/rs.total):0;
  const linha=ev?('Enviada ao escritório em '+esc(isoParaBR(String(ev.quando).slice(0,10))))
-   :(rs.comRegistro?'Falta enviar ao escritório':(emBranco?'Criada em branco, sem dados do SGG':'Dados do SGG prontos para começar'));
+   :(rs.comRegistro?(feita?'Concluída por você':'Falta enviar ao escritório'):(emBranco?'Criada em branco, sem dados do SGG':'Dados do SGG prontos para começar'));
  return '<div style="margin-top:10px"><button type="button" onclick="abrirEmpresa(\''+esc(e.id)+'\')" style="display:block;width:100%;text-align:left;background:#fff;border:1px solid var(--linha);border-radius:14px;padding:14px;cursor:pointer;font:inherit;color:inherit;box-shadow:0 1px 3px rgba(31,56,100,.08)">'+
   '<span style="display:flex;align-items:center;gap:10px"><span style="flex:1;min-width:0">'+
   '<span style="display:inline-block;font-size:11px;font-weight:700;padding:2px 8px;border-radius:99px;color:'+st[1]+';background:'+st[2]+'">'+st[0]+'</span>'+
@@ -1939,6 +1944,8 @@ function empCartao(e,rs){
   '<span style="display:block;height:6px;border-radius:99px;background:#e6eaf0;margin-top:10px;overflow:hidden"><span style="display:block;height:100%;width:'+pct+'%;background:'+(ev?'var(--verde)':'var(--azul2)')+'"></span></span>'+
   '<span class="muted" style="display:block;font-size:12px;margin-top:6px">'+rs.comRegistro+' de '+rs.total+' setor(es) com registro · '+linha+'</span>'+
   '</button>'+
+  (feita?'<button type="button" onclick="conclSet(\''+esc(e.id)+'\',false)" style="background:none;border:none;color:var(--azul2);font-size:13px;padding:8px 4px;cursor:pointer">Voltar para as avaliações em andamento</button>'
+    :((rs.comRegistro||!emBranco)?'<button type="button" onclick="conclSet(\''+esc(e.id)+'\',true)" style="background:none;border:none;color:var(--azul2);font-size:13px;padding:8px 4px;cursor:pointer">✓ Já terminei esta empresa (tirar da frente)</button>':''))+
   (INI_GER?'<button class="btn del" style="width:100%;margin-top:6px" onclick="removerEmpresa(\''+esc(e.id)+'\')">Apagar “'+esc(nome)+'” deste aparelho</button>':'')+'</div>';
 }
 function viewInicio(){
@@ -1947,7 +1954,7 @@ function viewInicio(){
  const dev=String(aparelho().nome||"").trim(), prim=dev.split(/\s+/)[0]||"";
  const L=ix.map(e=>({e:e,rs:empResumo(e.id)}));
  const vazio=x=>String(x.e.id).indexOf("branco_")===0&&!x.rs.nome&&!x.rs.comRegistro;
- const boas=L.filter(x=>!vazio(x)), vazias=L.filter(vazio);
+ const cc=conclGet(), boas=L.filter(x=>!vazio(x)&&!cc[x.e.id]), feitas=L.filter(x=>!vazio(x)&&cc[x.e.id]), vazias=L.filter(vazio);
  let h='<div style="background:linear-gradient(135deg,var(--azul),var(--azul2));color:#fff;border-radius:18px;padding:22px 18px;margin-bottom:14px;box-shadow:0 4px 14px rgba(31,56,100,.25)">'+
   '<div style="font-size:24px;font-weight:700;line-height:1.2">'+(prim?('Olá, '+esc(prim)+'!'):'Olá!')+'</div>'+
   '<div style="opacity:.9;margin-top:4px;font-size:15px">'+(boas.length?'Continue uma avaliação ou comece uma nova.':'Vamos começar a avaliação de uma empresa?')+'</div>'+
@@ -1957,10 +1964,16 @@ function viewInicio(){
  if(boas.length){
   h+='<h2 style="margin:4px 2px 0;font-size:16px;color:var(--azul)">Continuar de onde parou</h2><p class="muted" style="margin:2px 2px 0;font-size:13px">Toque na empresa para abrir.</p>';
   boas.forEach(x=>{h+=empCartao(x.e,x.rs);});
- }else{
+ }else if(!feitas.length){
   h+='<div class="card"><h2 style="margin-bottom:10px">Como funciona</h2>'+
    [["1","Escolha a empresa","Com os dados do SGG ou começando do zero."],["2","Avalie setor por setor","Marque o que existe, registre, fotografe."],["3","Envie ao escritório","Um toque em Enviar coleta, ao final."]]
     .map(s=>'<div style="display:flex;gap:12px;align-items:flex-start;margin:10px 0"><span style="flex:none;width:30px;height:30px;border-radius:50%;background:var(--azul2);color:#fff;font-weight:700;display:flex;align-items:center;justify-content:center">'+s[0]+'</span><span><b>'+s[1]+'</b><br><span class="muted" style="font-size:13px">'+s[2]+'</span></span></div>').join("")+'</div>';
+ }
+ if(feitas.length){
+  h+='<details style="margin-top:14px"'+(INI_GER?' open':'')+'><summary style="font-size:14px;font-weight:600;color:var(--azul)">Concluídas ('+feitas.length+')</summary><div class="inner">'+
+   '<p class="muted" style="margin:0;font-size:12px">Avaliações que você deu por terminadas. Continuam guardadas no aparelho; toque para abrir, se precisar complementar.</p>';
+  feitas.forEach(x=>{h+=empCartao(x.e,x.rs);});
+  h+='</div></details>';
  }
  if(vazias.length){
   h+='<details style="margin-top:14px"'+(INI_GER?' open':'')+'><summary style="font-size:13px;font-weight:400;color:var(--mut)">Começos vazios ('+vazias.length+')</summary><div class="inner">'+
@@ -5216,8 +5229,8 @@ async function exportarFotosZip(){
    já aplicada, assinaturas e a planilha de legendas. Cada arquivo leva o nome da
    empresa, de quem coletou, a data e a hora. O envio usa o compartilhamento do
    Android (Drive, WhatsApp); se o aparelho não permitir, baixa um ZIP.           */
-const APP_VERSAO="2.7.1";
-const APP_DATA="11/12/2026";
+const APP_VERSAO="2.8.0";
+const APP_DATA="12/12/2026";
 try{document.getElementById("hver").textContent="v"+APP_VERSAO;}catch(e){}
 function aparelho(){let v=lsGet(APPKEY+"_aparelho",null);
  if(!v||!v.id){v={id:"AP"+Date.now().toString(36)+Math.random().toString(36).slice(2,6),nome:""};lsSet(APPKEY+"_aparelho",v);}
@@ -5348,7 +5361,7 @@ function marcarEnvio(via){const d=new Date();const p2=n=>(n<10?"0":"")+n;
  try{carimbo();}catch(e){}
  try{document.getElementById("envfoot").innerHTML='<button class="btn primary" onclick="concluirEmpresa()">Concluir e ir para as empresas</button>'+
   '<button class="btn ghost" onclick="document.getElementById(\'envdlg\').close()">Continuar nesta empresa</button>';}catch(e){}}
-function concluirEmpresa(){try{document.getElementById("envdlg").close();}catch(e){} trocarEmpresa();window.scrollTo(0,0);}
+function concluirEmpresa(){try{document.getElementById("envdlg").close();}catch(e){} try{if(EMPID){const o=conclGet();o[EMPID]=hoje();lsSet(APPKEY+"_concl",o);}}catch(e){} trocarEmpresa();window.scrollTo(0,0);}
 async function pacoteCompartilhar(){
  if(!PACOTE)return;
  let files=[]; try{files=PACOTE.arquivos.map(a=>new File([a.blob],a.nome,{type:a.tipo}));}catch(e){files=[];}
@@ -5545,7 +5558,7 @@ const MANUAL=[
  "<li>Espere os arquivos terminarem de subir antes de sair da área com sinal.</li>"+
  "<li>Toque em <b>Concluir e ir para as empresas</b>. Os dados continuam guardados no aparelho.</li></ol>"],
 ["8. Voltar a uma empresa já avaliada",
- "<p>Toque em <b>⇄ Empresas</b>, no topo. A lista mostra cada empresa e a data do envio. Toque na empresa para abrir.</p>"],
+ "<p>Toque em <b>⇄ Empresas</b>, no topo. A lista mostra cada empresa e a data do envio. Toque na empresa para abrir.</p><p>Quando terminar uma empresa, toque em <b>Já terminei esta empresa</b>, embaixo do cartão dela. Ela sai da frente e vai para <b>Concluídas</b>, no fim da tela. Nada é apagado: dá para abrir de novo e complementar.</p>"],
 ["9. Juntar a coleta de dois aparelhos",
  "<ol><li>Um aparelho envia a coleta normalmente.</li>"+
  "<li>No outro, com a mesma empresa aberta: <b>Mais → Juntar coleta de outro aparelho</b>.</li>"+
