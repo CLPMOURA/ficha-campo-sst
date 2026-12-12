@@ -1532,6 +1532,9 @@ function blocoIlum(){
  const arr=(atual.ilum=atual.ilum||[]);
  const rows=arr.map((o,i)=>{
   const pts=(o.pts=o.pts||[]);
+  /* funcionário e posto vêm do que já foi informado (AEP acima e identificação); troca só se for outro */
+  if(!o._funcManual&&atual.ergoFunc&&o.func!==atual.ergoFunc)o.func=atual.ergoFunc;
+  if(!o._localManual&&!o.local&&atual.ident.posto)o.local=atual.ident.posto;
   const vals=pts.map(p=>parseFloat(String(p.lux||"").replace(",","."))).filter(v=>!isNaN(v));
   const media=vals.length?(Math.round(vals.reduce((a,b)=>a+b,0)/vals.length*10)/10):null;
   const linhas=pts.map((p,j)=>'<div class="grid3" style="align-items:end">'+
@@ -1541,6 +1544,7 @@ function blocoIlum(){
   return '<div class="row"><div class="top"><span class="ttl">Posto '+(i+1)+'</span><button class="btn del" onclick="delIlum('+i+')">remover posto</button></div>'+
    '<label>Posto / local avaliado</label><input value="'+esc(o.local||"")+'" oninput="setIlum('+i+',\'local\',this.value)" placeholder="ex.: bancada de pré-preparo">'+
    funcHTML("Funcionário avaliado",o.func,"funcIlum("+i+",this.value)","setIlum("+i+",'func',this.value)")+
+   (!o._funcManual&&atual.ergoFunc?'<p class="hint" style="margin:4px 0 0">Veio da AEP acima. Se for outro, é só trocar.</p>':'')+
    '<p class="hint" style="margin:6px 0">Cargo/GHE: '+esc(atual.ident.ghe||"—")+' · Data: '+esc(isoParaBR(atual.ident.data||hoje()))+' (vêm da identificação da ficha)</p>'+
    '<label>Equipamento</label><select onchange="setIlum('+i+',\'equip\',this.value)"><option value=""></option>'+EQUIP.ilum.map(e=>'<option '+(o.equip===e?"selected":"")+'>'+esc(e)+'</option>').join("")+'</select>'+
    (linhas||'<p class="muted">Nenhum ponto medido.</p>')+
@@ -1553,10 +1557,10 @@ function blocoIlum(){
  return '<details '+(arr.length?"open":"")+'><summary>Iluminância <span class="pill">'+arr.length+'</span></summary><div class="inner">'+
   '<p class="hint">Agente ergonômico. Um posto pode ter vários pontos; o resultado é a <b>média simples</b> dos pontos. A malha da NHO 11 fica para a avaliação detalhada (AET).</p>'+
   (rows||'<p class="muted">Nenhum posto.</p>')+'<button class="btn add" onclick="addIlum()">+ Adicionar posto</button></div></details>';}
-function addIlum(){(atual.ilum=atual.ilum||[]).push({local:"",func:"",equip:(EQUIP.ilum[0]||""),obs:"",epcs:[],epis:[],fotos:[],pts:[{onde:"",lux:""}]});render();}
+function addIlum(){(atual.ilum=atual.ilum||[]).push({local:atual.ident.posto||"",func:atual.ergoFunc||"",equip:(EQUIP.ilum[0]||""),obs:"",epcs:[],epis:[],fotos:[],pts:[{onde:"",lux:""}]});render();}
 function delIlum(i){if(!confirm("Remover este posto?"))return;atual.ilum.splice(i,1);render();}
-function setIlum(i,k,v){atual.ilum[i][k]=v;}
-function funcIlum(i,v){atual.ilum[i].func=(v==="__outro__"?"":v);render();}
+function setIlum(i,k,v){atual.ilum[i][k]=v;if(k==="func")atual.ilum[i]._funcManual=true;if(k==="local")atual.ilum[i]._localManual=true;}
+function funcIlum(i,v){atual.ilum[i].func=(v==="__outro__"?"":v);atual.ilum[i]._funcManual=true;render();}
 function addIlumPt(i){(atual.ilum[i].pts=atual.ilum[i].pts||[]).push({onde:"",lux:""});render();}
 function delIlumPt(i,j){atual.ilum[i].pts.splice(j,1);render();}
 function setIlumPt(i,j,k,v){atual.ilum[i].pts[j][k]=v;if(k==="lux")render();}
@@ -5659,7 +5663,7 @@ async function exportarFotosZip(){
    já aplicada, assinaturas e a planilha de legendas. Cada arquivo leva o nome da
    empresa, de quem coletou, a data e a hora. O envio usa o compartilhamento do
    Android (Drive, WhatsApp); se o aparelho não permitir, baixa um ZIP.           */
-const APP_VERSAO="2.16.0";
+const APP_VERSAO="2.16.1";
 const APP_DATA="12/12/2026";
 try{document.getElementById("hver").textContent="v"+APP_VERSAO;}catch(e){}
 function aparelho(){let v=lsGet(APPKEY+"_aparelho",null);
